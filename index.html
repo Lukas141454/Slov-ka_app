@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.76 · 2026-11-05";
+const APP_VERSION = "v2.78 · 2026-11-12";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -149,6 +149,16 @@ const CHANGELOG = {
   "v2.75 · 2026-11-03": [
     "Nadpisy v záhlaví (např. Opakování) jsou přesně vycentrované",
   ],
+  "v2.78 · 2026-11-12": [
+    "Nové sady: vlevo nahoře místo názvu přepínač Angličtina / Investování. Každá sada má vlastní kartičky, úrovně, problémová slova a statistiky",
+    "Investování: kartička je pojem a jeho vysvětlení (víceřádkové), bez výslovnosti a bez nápovědy po písmenech",
+    "Investování nepočítá denní cíl, sérii, kalendář ani minuty. Statistiky angličtiny zůstávají beze změny",
+    "Záloha obsahuje obě sady",
+  ],
+  "v2.77 · 2026-11-11": [
+    "Opakování: stisknuté tlačítko (Neznám / Skoro / Znám i přeskočení na Level) se na okamžik obarví, takže je vidět, které sis vybral",
+    "Obarvení po stisku i u ostatních tlačítek v appce",
+  ],
   "v2.76 · 2026-11-05": [
     "Statistiky: čas učení — minuty za tento týden a měsíc a přehled posledních týdnů a měsíců (zaznamenává se od teď)",
   ],
@@ -166,6 +176,14 @@ const LEVEL5_LOG_KEY = "vocab-level5-log";
 const ACTIVITY_DAYS_KEY = "vocab-activity-days";
 const GOAL_DAYS_KEY = "vocab-goal-days";
 const MINUTES_LOG_KEY = "vocab-minutes-log";
+const DECK_KEY = "vocab-active-deck";
+// Decks ("sady"): separate worlds of cards with their own review, stats and
+// problem list. Cards without a `deck` field belong to the English deck.
+const DECKS = [
+  { id: "en", name: "Angličtina", emoji: "🇬🇧" },
+  { id: "invest", name: "Investování", emoji: "📈" },
+];
+const deckOf = (c) => (c && c.deck) || "en";
 const SCHEMA_VERSION_KEY = "vocab-schema-version";
 // Version of the stored data format (cards, backups). Bump whenever the
 // shape of saved data changes, and add a migration where data is loaded.
@@ -174,7 +192,13 @@ const SCHEMA_VERSION_KEY = "vocab-schema-version";
 //  7 = cards and packs carry `pair` (language pair, e.g. "cs-en")
 //  8 = backups can include `goalDays` (days the daily learning goal was met)
 //  9 = backups can include `minutesLog` ({ "YYYY-MM-DD": minutes studied })
-const DATA_SCHEMA_VERSION = 9;
+// 10 = cards carry `deck` ("en" | "invest"); missing means "en"
+const DATA_SCHEMA_VERSION = 10;
+
+// Textarea for multi-line definitions (investing deck), plain input otherwise.
+function DefInput({ multiline, ...props }) {
+  return multiline ? <textarea rows={3} {...props} /> : <input {...props} />;
+}
 // Language pair of a card/pack: "<native>-<learned>". The app only supports
 // Czech->English today, but every card and pack records its pair so more
 // pairs (pl-en, es-en…) can be added later without migrating user data.
@@ -411,8 +435,59 @@ function migrateCard(c) {
 
 function VocabApp() {
   const [screen, setScreen] = useState("home");
-  const [cards, setCards] = useState(null);
-  const [settings, setSettings] = useState({ direction: "en-cz", dailyGoalMinutes: 20, reviewBatchSize: 20 });
+  const [activeDeck, setActiveDeck] = useState("en");
+  const [deckMenuOpen, setDeckMenuOpen] = useState(false);
+  const activeDeckRef = useRef("en");
+  activeDeckRef.current = activeDeck;
+  const isInvest = activeDeck === "invest";
+  // allCards = every card of every deck (what gets stored); cards = only the
+  // active deck, which is what all screens show and work with.
+  const [allCards, setCards] = useState(null);
+  const cards = useMemo(
+    () => (allCards ? allCards.filter((c) => deckOf(c) === activeDeck) : null),
+    [allCards, activeDeck]
+  );
+  const [settings, setSettings] = useState({ direction: "en-cz", investDirection: "en-cz", dailyGoalMinutes: 20, reviewBatchSize: 20 });
+  // Each deck remembers its own direction (investing: term -> explanation).
+  const curDirection = isInvest ? settings.investDirection || "en-cz" : settings.direction;
+  const dirLabel = isInvest
+    ? curDirection === "en-cz" ? "pojem → vysvětlení" : "vysvětlení → pojem"
+    : curDirection === "en-cz" ? "anglicky → česky" : "česky → anglicky";
+  const wordCls = (t) => `vf-word${isInvest && String(t).length > 30 ? " vf-word-text" : ""}`;
+  function toggleDirection() {
+    saveSettings({ ...settings, [isInvest ? "investDirection" : "direction"]: curDirection === "en-cz" ? "cz-en" : "en-cz" });
+  }
+  function switchDeck(id) {
+    setDeckMenuOpen(false);
+    if (id === activeDeck) return;
+    setActiveDeck(id);
+    setSearchTerm("");
+    setExpandedLevels({});
+    window.storage.set(DECK_KEY, id).catch(() => {});
+  }
+  const deckInfo = DECKS.find((d) => d.id === activeDeck) || DECKS[0];
+  const deckSwitcher = (
+    <div className="vf-deck-switch">
+      <button className="vf-deck-btn" onClick={() => setDeckMenuOpen((o) => !o)}>
+        <span className="vf-title">{deckInfo.name}</span>
+        <ChevronDown size={20} color="#1e3a5f" className={deckMenuOpen ? "vf-chevron open" : "vf-chevron"} />
+      </button>
+      {deckMenuOpen && (
+        <>
+          <div className="vf-deck-backdrop" onClick={() => setDeckMenuOpen(false)} />
+          <div className="vf-deck-menu">
+            {DECKS.map((d) => (
+              <button key={d.id} className={`vf-deck-item${d.id === activeDeck ? " active" : ""}`} onClick={() => switchDeck(d.id)}>
+                <span className="emoji">{d.emoji}</span>
+                <span className="name">{d.name}</span>
+                {d.id === activeDeck && <Check size={16} />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
   const [loaded, setLoaded] = useState(false);
   const [packs, setPacks] = useState([]);
 
@@ -425,8 +500,9 @@ function VocabApp() {
   const EMPTY_DUPLICATES = { enGroups: [], czGroups: [], phrasePairs: [] };
   const duplicatesResult = useMemo(() => {
     if (screen !== "duplicates" && screen !== "list") return EMPTY_DUPLICATES;
+    if (activeDeck !== "en") return EMPTY_DUPLICATES;
     return findDuplicates(cards || []);
-  }, [cards, screen]);
+  }, [cards, screen, activeDeck]);
 
   const [rawText, setRawText] = useState("");
   const [draftCards, setDraftCards] = useState([]);
@@ -508,6 +584,20 @@ function VocabApp() {
   // that drives the daily goal.
   const [minutesLog, setMinutesLog] = useState({});
   const [minutesLogLoaded, setMinutesLogLoaded] = useState(false);
+  // Brief visible "pressed" colour on review choice buttons: the tapped button
+  // lights up for a moment before the action runs and the card changes.
+  const [pressedKey, setPressedKey] = useState(null);
+  const pressedRef = useRef(null);
+  function pressThen(key, fn) {
+    if (pressedRef.current) return;
+    pressedRef.current = key;
+    setPressedKey(key);
+    setTimeout(() => {
+      pressedRef.current = null;
+      setPressedKey(null);
+      fn();
+    }, 220);
+  }
   // Per-month cache of the review log; only months touched this session are
   // loaded. Writes are debounced and flushed when the page is hidden/closed.
   const reviewLogRef = useRef({});
@@ -580,6 +670,7 @@ function VocabApp() {
     return all;
   }
   function markActivityToday() {
+    if (activeDeckRef.current !== "en") return;
     const today = todayStr();
     setActivityDays((prev) => {
       if (prev.includes(today)) return prev;
@@ -602,7 +693,7 @@ function VocabApp() {
   const [imageErrorId, setImageErrorId] = useState(null);
 
   function startProblemReview() {
-    const list = getProblemCards(settings.direction).map((x) => x.card);
+    const list = getProblemCards(curDirection).map((x) => x.card);
     if (list.length === 0) return;
     setProblemQueue(list);
     setProblemIndex(0);
@@ -681,6 +772,7 @@ function VocabApp() {
       if (!loaded) return; // avoid a race with the initial async load of streak data
       if (document.visibilityState !== "visible") return;
       if (!reviewScreens.includes(screenRef.current)) return;
+      if (activeDeckRef.current !== "en") return; // investing: no goal, streak or minutes
       setMinutesLog((prev) => {
         const day = todayStr();
         const next = { ...prev, [day]: Math.round(((prev[day] || 0) + TICK_SECONDS / 60) * 1000) / 1000 };
@@ -711,10 +803,11 @@ function VocabApp() {
   useEffect(() => {
     if (screen !== "review") return;
     if (!autoSpeakEnabled) return;
+    if (activeDeckRef.current !== "en") return;
     const rawCard = queue[qIndex];
     if (!rawCard) return;
     const card = cards.find((c) => c.id === rawCard.id) || rawCard;
-    const currentIsEnglish = flipped ? settings.direction === "cz-en" : settings.direction === "en-cz";
+    const currentIsEnglish = flipped ? curDirection === "cz-en" : curDirection === "en-cz";
     if (currentIsEnglish) {
       speakEnglish(card.en);
     } else {
@@ -797,6 +890,10 @@ function VocabApp() {
       } catch {}
       setGoalDaysLoaded(true);
       try {
+        const dk = await window.storage.get(DECK_KEY);
+        if (dk && DECKS.some((d) => d.id === dk.value)) setActiveDeck(dk.value);
+      } catch {}
+      try {
         const ml = await window.storage.get(MINUTES_LOG_KEY);
         if (ml) setMinutesLog(JSON.parse(ml.value));
       } catch {}
@@ -849,10 +946,28 @@ function VocabApp() {
   // reference — so changed/new cards get a fresh `updatedAt` automatically,
   // whichever code path made the change.
   const cardsRef = useRef(null);
-  const saveCards = useCallback(async (nextRaw) => {
-    const prevById = new Map((cardsRef.current || []).map((c) => [c.id, c]));
+  // `nextRaw` is the new list of the ACTIVE deck's cards (what screens work
+  // with); cards of the other decks are kept untouched. With { all: true } it
+  // is the complete list instead (backup import).
+  const saveCards = useCallback(async (nextRaw, opts) => {
+    const full = cardsRef.current || [];
+    const deck = activeDeckRef.current;
+    let merged;
+    if (opts && opts.all) {
+      merged = nextRaw;
+    } else {
+      const nextById = new Map(nextRaw.map((c) => [c.id, c]));
+      const fullIds = new Set(full.map((c) => c.id));
+      merged = [];
+      for (const c of full) {
+        if (deckOf(c) !== deck) merged.push(c);
+        else if (nextById.has(c.id)) merged.push(nextById.get(c.id));
+      }
+      for (const c of nextRaw) if (!fullIds.has(c.id)) merged.push(c.deck ? c : { ...c, deck });
+    }
+    const prevById = new Map(full.map((c) => [c.id, c]));
     const nowIso = new Date().toISOString();
-    const next = nextRaw.map((c) => (prevById.get(c.id) === c ? c : { ...c, updatedAt: nowIso }));
+    const next = merged.map((c) => (prevById.get(c.id) === c ? c : { ...c, updatedAt: nowIso }));
     cardsRef.current = next;
     setCards(next);
     try {
@@ -963,7 +1078,7 @@ function VocabApp() {
 
   const dueCount = cards
     ? cards.filter((c) => {
-        const p = getProgress(c, settings.direction);
+        const p = getProgress(c, curDirection);
         return p.nextDue === null || p.nextDue <= todayStr();
       }).length
     : 0;
@@ -997,7 +1112,7 @@ function VocabApp() {
     const batchSize = settings.reviewBatchSize || 20;
     const due = shuffle(
       cards.filter((c) => {
-        const p = getProgress(c, settings.direction);
+        const p = getProgress(c, curDirection);
         return p.nextDue === null || p.nextDue <= today;
       })
     ).slice(0, batchSize);
@@ -1012,6 +1127,7 @@ function VocabApp() {
   }
 
   function logLevel5IfNeeded(card, newLevel) {
+    if (deckOf(card) !== "en") return false; // "learned word" stats are English only
     if (newLevel >= 4 && !card.reachedLevel5) {
       setLevel5Log((prev) => {
         const next = [...prev, { date: todayStr(), cardId: card.id }];
@@ -1025,7 +1141,7 @@ function VocabApp() {
 
   function answer(result) {
     const card = queue[qIndex];
-    const direction = settings.direction;
+    const direction = curDirection;
     const prog = getProgress(card, direction);
     const level = prog.level === null || prog.level === undefined ? -1 : prog.level;
     let newLevel = level;
@@ -1134,7 +1250,7 @@ function VocabApp() {
   function quickPromote(targetLevel) {
     const card = queue[qIndex];
     if (!card) return;
-    const direction = settings.direction;
+    const direction = curDirection;
     const prog = getProgress(card, direction);
     const currentLevel = prog.level === null || prog.level === undefined ? -1 : prog.level;
 
@@ -1305,7 +1421,7 @@ function VocabApp() {
 
   function activatePack(pack) {
     const existingKeys = new Set(
-      (cards || []).map((c) => `${c.en.toLowerCase()}|${c.cz.toLowerCase()}`)
+      (allCards || []).filter((c) => deckOf(c) === "en").map((c) => `${c.en.toLowerCase()}|${c.cz.toLowerCase()}`)
     );
     const toAdd = pack.words
       .filter((w) => !existingKeys.has(`${w.en.toLowerCase()}|${w.cz.toLowerCase()}`))
@@ -1315,6 +1431,7 @@ function VocabApp() {
         cz: w.cz,
         createdAt: todayStr(),
         source: "pack",
+        deck: "en",
         packId: pack.id,
         pair: pack.pair || DEFAULT_PAIR,
         progress: {
@@ -1368,7 +1485,11 @@ function VocabApp() {
     if (!forceDuplicate) {
       const existing = (cards || []).find((c) => normalizeSearch(c.en.trim()) === normalizeSearch(en));
       if (existing) {
-        setDuplicateWarning(`Slovo „${existing.en}" už v appce máš (přeloženo jako „${existing.cz}"). Přidat i tak?`);
+        setDuplicateWarning(
+          isInvest
+            ? `Pojem „${existing.en}" už máš (vysvětlení: „${existing.cz}"). Přidat i tak?`
+            : `Slovo „${existing.en}" už v appce máš (přeloženo jako „${existing.cz}"). Přidat i tak?`
+        );
         return;
       }
     }
@@ -1380,6 +1501,7 @@ function VocabApp() {
       createdAt: todayStr(),
       source: "manual",
       pair: DEFAULT_PAIR,
+      deck: activeDeck,
       progress: {
         "en-cz": { level: null, nextDue: null, lastReviewed: null },
         "cz-en": { level: null, nextDue: null, lastReviewed: null },
@@ -1401,7 +1523,7 @@ function VocabApp() {
       version: DATA_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       settings,
-      cards,
+      cards: allCards,
       packs,
       level5Log,
       activityDays,
@@ -1426,7 +1548,7 @@ function VocabApp() {
 
   const [reminderDismissed, setReminderDismissed] = useState(false);
   function shouldShowBackupReminder() {
-    if (!cards || cards.length === 0) return false;
+    if (!allCards || allCards.length === 0) return false;
     if (reminderDismissed) return false;
     if (!lastBackupAt) return true;
     const daysSince = (new Date(todayStr()) - new Date(lastBackupAt)) / 86400000;
@@ -1469,6 +1591,7 @@ function VocabApp() {
               ...(c.reachedLevel5 ? { reachedLevel5: true } : {}),
               source: c.source || "import",
               pair: c.pair || DEFAULT_PAIR,
+              ...(c.deck ? { deck: c.deck } : {}),
               ...(c.updatedAt ? { updatedAt: c.updatedAt } : {}),
               ...(c.packId ? { packId: c.packId } : {}),
             };
@@ -1579,14 +1702,14 @@ function VocabApp() {
       window.storage.set(ACTIVITY_DAYS_KEY, JSON.stringify(merged)).catch(() => {});
     }
     if (mode === "replace") {
-      saveCards(pendingImport);
+      saveCards(pendingImport, { all: true });
       if (pendingImportPacks) savePacks(pendingImportPacks);
       if (pendingImportLevel5Log) saveLevel5Log(pendingImportLevel5Log);
     } else {
-      const existingKey = (c) => `${c.en.toLowerCase()}|${c.cz.toLowerCase()}`;
-      const existingSet = new Set((cards || []).map(existingKey));
+      const existingKey = (c) => `${deckOf(c)}|${c.en.toLowerCase()}|${c.cz.toLowerCase()}`;
+      const existingSet = new Set((allCards || []).map(existingKey));
       const toAdd = pendingImport.filter((c) => !existingSet.has(existingKey(c)));
-      saveCards([...(cards || []), ...toAdd]);
+      saveCards([...(allCards || []), ...toAdd], { all: true });
       if (pendingImportPacks) {
         const existingPackIds = new Set((packs || []).map((p) => p.id));
         const newPacks = pendingImportPacks.filter((p) => !existingPackIds.has(p.id));
@@ -2330,6 +2453,43 @@ function VocabApp() {
     .vf-ans-btn.almost:active { box-shadow: 0 1px 0 #ecd9a8, 0 2px 4px rgba(198,138,43,0.12); }
     .vf-ans-btn.know:active { box-shadow: 0 1px 0 #bfe2cd, 0 2px 4px rgba(76,146,113,0.12); }
     .vf-ans-btn:disabled { opacity: 0.4; cursor: default; transform: none; }
+    .vf-face .vf-word.vf-word-text { font-size: 19px; font-weight: 600; line-height: 1.45; white-space: pre-wrap; max-height: 100%; overflow-y: auto; }
+    textarea.vf-review-edit-input { min-height: 92px; font-family: inherit; resize: vertical; line-height: 1.4; }
+    .vf-deck-switch { position: relative; }
+    .vf-deck-btn { display: flex; align-items: center; gap: 4px; background: none; border: none; padding: 0; cursor: pointer; color: var(--ink); }
+    .vf-deck-btn .vf-chevron { transition: transform 0.15s ease; flex-shrink: 0; width: 22px; height: 22px; margin-top: 4px; color: var(--ink); }
+    .vf-deck-btn .vf-chevron.open { transform: rotate(180deg); }
+    .vf-deck-btn:active .vf-title { color: var(--primary-dark); }
+    .vf-deck-backdrop { position: fixed; inset: 0; z-index: 40; }
+    .vf-deck-menu {
+      position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; min-width: 210px;
+      background: var(--paper2); border: 1px solid var(--line); border-radius: 14px;
+      box-shadow: 0 10px 28px rgba(51,56,102,0.22); padding: 6px;
+    }
+    .vf-deck-item {
+      width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 12px;
+      background: none; border: none; border-radius: 10px; cursor: pointer;
+      font-size: 16px; font-weight: 600; color: var(--ink); text-align: left;
+    }
+    .vf-deck-item .emoji { font-size: 20px; }
+    .vf-deck-item .name { flex: 1; }
+    .vf-deck-item.active { background: var(--primary-soft); color: var(--primary-dark); }
+    .vf-deck-item:active { background: var(--primary); color: white; }
+    .vf-ans-btn.dont.pressed { background: var(--red); color: white; transform: translateY(3px); box-shadow: 0 1px 0 #f0c6c1; }
+    .vf-ans-btn.almost.pressed { background: var(--amber); color: white; transform: translateY(3px); box-shadow: 0 1px 0 #ecd9a8; }
+    .vf-ans-btn.know.pressed { background: var(--green); color: white; transform: translateY(3px); box-shadow: 0 1px 0 #bfe2cd; }
+    .vf-skip-btn.pressed { background: var(--primary); color: white; border-color: var(--primary); transform: translateY(2px); }
+    /* Colour feedback on press for buttons across the whole app */
+    button { -webkit-tap-highlight-color: transparent; }
+    .vf-btn:active { background: var(--primary-dark); }
+    .vf-btn.secondary:active { background: var(--primary-soft); }
+    .vf-btn.danger:active { background: #8f2a36; }
+    .vf-icon-btn:active { background: var(--primary-soft); border-radius: 10px; }
+    .vf-bottom-nav-item:active { background: var(--primary-soft); color: var(--primary-dark); }
+    .vf-ans-btn.dont:active { background: var(--red); color: white; }
+    .vf-ans-btn.almost:active { background: var(--amber); color: white; }
+    .vf-ans-btn.know:active { background: var(--green); color: white; }
+    .vf-skip-btn:active { background: var(--primary); color: white; border-color: var(--primary); }
     .vf-ans-tilde {
       display: flex;
       align-items: center;
@@ -3185,13 +3345,15 @@ function VocabApp() {
         <>
           <div className="vf-header">
             <div className="vf-title-row">
-              <div className="vf-title">Učílky</div>
+              {deckSwitcher}
             </div>
             <div className="vf-header-right">
+              {!isInvest && (
               <div className={`vf-streak-badge${displayStreak > 0 ? " active" : ""}`} title="Počet dní v řadě">
                 <Flame size={16} />
                 {displayStreak} {dayWord(displayStreak)}
               </div>
+              )}
               <button className="vf-icon-btn" onClick={() => setScreen("settings")} title="Nastavení">
                 <SettingsIcon size={20} color="#1e3a5f" />
               </button>
@@ -3227,12 +3389,12 @@ function VocabApp() {
 
             <button
               className="vf-btn direction centered"
-              onClick={() => saveSettings({ ...settings, direction: settings.direction === "en-cz" ? "cz-en" : "en-cz" })}
+              onClick={toggleDirection}
             >
               <ArrowLeftRight size={18} />
               Směr
               <span className="vf-btn-flags">
-                {settings.direction === "en-cz" ? "🇬🇧 🇨🇿" : "🇨🇿 🇬🇧"}
+                {isInvest ? (curDirection === "en-cz" ? "Pojem → vysvětlení" : "Vysvětlení → pojem") : curDirection === "en-cz" ? "🇬🇧 🇨🇿" : "🇨🇿 🇬🇧"}
               </span>
             </button>
 
@@ -3246,19 +3408,20 @@ function VocabApp() {
 
             <div className="vf-secondary-row">
               <button className="vf-btn secondary" style={{ marginBottom: 0 }} onClick={() => setScreen("add")}>
-                <Plus size={18} /> Přidat slovíčka
+                <Plus size={18} /> {isInvest ? "Přidat pojmy" : "Přidat slovíčka"}
               </button>
-              {getProblemCards(settings.direction).length > 0 && (
+              {getProblemCards(curDirection).length > 0 && (
                 <button className="vf-btn problem" style={{ marginBottom: 0 }} onClick={() => setScreen("problems")}>
-                  <AlertTriangle size={18} /> Problémová slovíčka ({getProblemCards(settings.direction).length})
+                  <AlertTriangle size={18} /> {isInvest ? "Problémové pojmy" : "Problémová slovíčka"} ({getProblemCards(curDirection).length})
                 </button>
               )}
             </div>
 
             {cards.length === 0 && (
-              <div className="vf-empty">Zatím žádné kartičky. Přidej první slovíčka.</div>
+              <div className="vf-empty">{isInvest ? "Zatím žádné kartičky. Přidej první pojem." : "Zatím žádné kartičky. Přidej první slovíčka."}</div>
             )}
 
+            {!isInvest && (
             <div className="vf-battery-wrap">
               <div className="vf-sub" style={{ marginBottom: 10 }}>Dnešní učení</div>
               <div className="vf-battery">
@@ -3273,6 +3436,7 @@ function VocabApp() {
                 {displayMinutesToday >= (settings.dailyGoalMinutes || 20) ? " 🔥 splněno na dnešek" : ""}
               </div>
             </div>
+            )}
 
           </div>
         </>
@@ -3307,10 +3471,10 @@ function VocabApp() {
                       {group.map((c) =>
                         editingId === c.id ? (
                           <div className="vf-review-edit" key={c.id} style={{ margin: "0 0 10px" }}>
-                            <label className="vf-review-edit-label">Anglicky</label>
-                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder="english" />
-                            <label className="vf-review-edit-label">Česky</label>
-                            <input className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder="česky" style={{ marginBottom: 12 }} />
+                            <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
+                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
+                            <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+                            <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -3343,10 +3507,10 @@ function VocabApp() {
                       {group.map((c) =>
                         editingId === c.id ? (
                           <div className="vf-review-edit" key={c.id} style={{ margin: "0 0 10px" }}>
-                            <label className="vf-review-edit-label">Anglicky</label>
-                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder="english" />
-                            <label className="vf-review-edit-label">Česky</label>
-                            <input className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder="česky" style={{ marginBottom: 12 }} />
+                            <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
+                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
+                            <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+                            <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -3382,10 +3546,10 @@ function VocabApp() {
                       {[a, b].map((c) =>
                         editingId === c.id ? (
                           <div className="vf-review-edit" key={c.id} style={{ margin: "0 0 10px" }}>
-                            <label className="vf-review-edit-label">Anglicky</label>
-                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder="english" />
-                            <label className="vf-review-edit-label">Česky</label>
-                            <input className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder="česky" style={{ marginBottom: 12 }} />
+                            <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
+                            <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
+                            <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+                            <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -3418,7 +3582,7 @@ function VocabApp() {
         <>
           <div className="vf-header vf-header-centered">
             <button className="vf-icon-btn" onClick={() => setScreen("home")}><ArrowLeft size={20} color="#1e3a5f" /></button>
-            <div className="vf-title" style={{ fontSize: 26 }}>Problémová slovíčka</div>
+            <div className="vf-title" style={{ fontSize: 26 }}>{isInvest ? "Problémové pojmy" : "Problémová slovíčka"}</div>
             <div style={{ width: 20 }} />
           </div>
           <div className="vf-body">
@@ -3429,12 +3593,12 @@ function VocabApp() {
               pomůcku — poznámku si můžeš rovnou zapsat níže.
             </p>
 
-            {getProblemCards(settings.direction).length > 0 && (
+            {getProblemCards(curDirection).length > 0 && (
               <button className="vf-btn" style={{ marginBottom: 18, marginTop: 16 }} onClick={startProblemReview}>
-                <RotateCcw size={18} /> Opakovat slovíčka ({getProblemCards(settings.direction).length})
+                <RotateCcw size={18} /> Opakovat slovíčka ({getProblemCards(curDirection).length})
               </button>
             )}
-            {getProblemCards(settings.direction).map(({ card: c, dontCount }) => (
+            {getProblemCards(curDirection).map(({ card: c, dontCount }) => (
               <div className="vf-problem-card" key={c.id}>
                 <div className="vf-problem-words">
                   <span className="en">{c.en}</span> — <span className="cz">{c.cz}</span>
@@ -3443,7 +3607,7 @@ function VocabApp() {
                   <span className="vf-badge danger">{dontCount}× problém</span>
                 </div>
 
-                {unsplashKey && (
+                {unsplashKey && !isInvest && (
                   <div className="vf-problem-image-area">
                     {c.image ? (
                       <>
@@ -3486,11 +3650,11 @@ function VocabApp() {
                 />
               </div>
             ))}
-            {getProblemCards(settings.direction).length === 0 && (
+            {getProblemCards(curDirection).length === 0 && (
               <div className="vf-empty">Žádná problémová slovíčka — zatím vše v pohodě.</div>
             )}
 
-            <div className="vf-settings-toggle-row">
+            <div className="vf-settings-toggle-row" style={isInvest ? { display: "none" } : undefined}>
               <button className="vf-settings-toggle" onClick={() => setShowUnsplashSettings((v) => !v)}>
                 <ImageIcon size={13} /> Nastavení obrázků (Unsplash) {unsplashKey ? "✓" : ""}
                 <ChevronDown size={14} className={showUnsplashSettings ? "vf-chevron open" : "vf-chevron"} />
@@ -3821,7 +3985,7 @@ function VocabApp() {
               Slovíčka, pokrok, balíčky i poznámky se ukládají jen v tomto telefonu. Doporučujeme
               si čas od času udělat zálohu, ať o nic nepřijdeš.
             </p>
-            <button className="vf-btn secondary" onClick={exportCards} disabled={!cards || cards.length === 0}>
+            <button className="vf-btn secondary" onClick={exportCards} disabled={!allCards || allCards.length === 0}>
               <Download size={18} /> Stáhnout zálohu (export)
             </button>
             <label className="vf-btn secondary" style={{ cursor: "pointer" }}>
@@ -3869,23 +4033,23 @@ function VocabApp() {
         <>
           <div className="vf-header">
             <div className="vf-title-row">
-              <div className="vf-title">Učílky</div>
+              {deckSwitcher}
             </div>
             <BookOpen size={22} color="#1e3a5f" />
           </div>
           <div className="vf-body">
             <div
               className="vf-toggle"
-              onClick={() => saveSettings({ ...settings, direction: settings.direction === "en-cz" ? "cz-en" : "en-cz" })}
+              onClick={toggleDirection}
             >
               <ArrowLeftRight size={14} />
-              Úrovně pro směr: {settings.direction === "en-cz" ? "anglicky → česky" : "česky → anglicky"}
+              Úrovně pro směr: {dirLabel}
             </div>
             <input
               className="vf-search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Hledat slovíčko…"
+              placeholder={isInvest ? "Hledat pojem…" : "Hledat slovíčko…"}
             />
             {(() => {
               const { enGroups, czGroups, phrasePairs } = duplicatesResult;
@@ -3899,9 +4063,9 @@ function VocabApp() {
             })()}
             {(() => {
               if (!cards || cards.length === 0) {
-                return <div className="vf-empty">Zatím žádné kartičky. Přidej první slovíčka.</div>;
+                return <div className="vf-empty">{isInvest ? "Zatím žádné kartičky. Přidej první pojem." : "Zatím žádné kartičky. Přidej první slovíčka."}</div>;
               }
-              const direction = settings.direction;
+              const direction = curDirection;
               const term = normalizeSearch(searchTerm.trim());
               const levelOrder = [-1, 0, 1, 2, 3, 4, 5, 6, 7];
               const levelLabel = (lvl) => {
@@ -3979,10 +4143,10 @@ function VocabApp() {
                     {isExpanded && g.items.map((c) =>
                       editingId === c.id ? (
                         <div className="vf-review-edit" key={c.id} style={{ margin: "0 0 10px" }}>
-                          <label className="vf-review-edit-label">Anglicky</label>
-                          <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder="english" />
-                          <label className="vf-review-edit-label">Česky</label>
-                          <input className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder="česky" style={{ marginBottom: 12 }} />
+                          <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
+                          <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
+                          <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+                          <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
                           <div className="vf-review-edit-actions">
                             <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                             <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -4014,21 +4178,22 @@ function VocabApp() {
         <>
           <div className="vf-header vf-header-centered">
             <button className="vf-icon-btn" onClick={() => setScreen("home")}><ArrowLeft size={20} color="#1e3a5f" /></button>
-            <div className="vf-title" style={{ fontSize: 26 }}>Nová slovíčka</div>
+            <div className="vf-title" style={{ fontSize: 26 }}>{isInvest ? "Nové pojmy" : "Nová slovíčka"}</div>
             <div style={{ width: 20 }} />
           </div>
           <div className="vf-body">
             <div className="vf-quick-add">
-              <label className="vf-review-edit-label">Anglicky</label>
+              <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
               <input
                 ref={quickEnRef}
                 className="vf-review-edit-input"
                 value={quickEn}
                 onChange={(e) => setQuickEn(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("vf-quick-cz-input")?.focus(); }}
-                placeholder="english"
+                placeholder={isInvest ? "pojem" : "english"}
                 autoFocus
               />
+              {!isInvest && (
               <button
                 className="vf-suggest-btn"
                 disabled={!quickEn.trim() || translateLoading}
@@ -4036,17 +4201,19 @@ function VocabApp() {
               >
                 <Lightbulb size={14} /> {translateLoading ? "Hledám překlad…" : "Navrhnout český překlad"}
               </button>
+              )}
               {translateError && (
                 <p style={{ fontSize: 11.5, color: "#b23a2e", margin: "0 0 8px" }}>{translateError}</p>
               )}
-              <label className="vf-review-edit-label">Česky</label>
-              <input
+              <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+              <DefInput
+                multiline={isInvest}
                 id="vf-quick-cz-input"
                 className="vf-review-edit-input"
                 value={quickCz}
                 onChange={(e) => setQuickCz(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") saveQuickAdd(); }}
-                placeholder="česky"
+                onKeyDown={(e) => { if (e.key === "Enter" && !isInvest) saveQuickAdd(); }}
+                placeholder={isInvest ? "vysvětlení" : "česky"}
               />
               {duplicateWarning && (
                 <div className="vf-duplicate-warning">
@@ -4067,6 +4234,8 @@ function VocabApp() {
               {quickSavedMsg && <div className="vf-quick-saved"><Check size={14} /> {quickSavedMsg}</div>}
             </div>
 
+            {!isInvest && (
+            <>
             <p style={{ fontSize: 11, color: "#4a6580", textAlign: "center", marginTop: 10 }}>
               Návrh překladu je jen orientační (funguje online) — vždycky si ho zkontroluj, než uložíš.
             </p>
@@ -4079,12 +4248,14 @@ function VocabApp() {
             <button className="vf-btn secondary" style={{ marginTop: 10 }} onClick={() => setScreen("packs")}>
               <Package size={18} /> Přejít na Balíčky
             </button>
+            </>
+            )}
           </div>
         </>
       )}
 
       {screen === "stats" && (() => {
-        const direction = settings.direction;
+        const direction = curDirection;
         const today = todayStr();
         const levelOrder = [-1, 0, 1, 2, 3, 4, 5, 6, 7];
         const levelLabel = (lvl) => (lvl === -1 ? "Nové" : `Level ${lvl + 1}`);
@@ -4102,6 +4273,7 @@ function VocabApp() {
           return p.nextDue === null || p.nextDue <= today;
         }).length;
         const problemCount = getProblemCards(direction).length;
+        const masteredCount = (cards || []).filter((c) => normalized(c) >= 4).length;
         const displayStreak = (() => {
           const daysSinceCredit = streakData.streakCreditedForDate
             ? Math.floor((new Date(today) - new Date(streakData.streakCreditedForDate)) / 86400000)
@@ -4112,7 +4284,7 @@ function VocabApp() {
           <>
             <div className="vf-header">
               <div>
-                <div className="vf-title">Učílky</div>
+                {deckSwitcher}
               </div>
               <BarChart size={22} color="#1e3a5f" />
             </div>
@@ -4132,13 +4304,20 @@ function VocabApp() {
                   <b>{problemCount}</b>
                   <span>Problémová</span>
                 </div>
+                {isInvest ? (
+                  <div className="vf-stat">
+                    <b>{masteredCount}</b>
+                    <span>Level 5+</span>
+                  </div>
+                ) : (
                 <div className="vf-stat">
                   <b>{displayStreak}</b>
                   <span>{dayWord(displayStreak)} v řadě</span>
                 </div>
+                )}
               </div>
 
-              {(() => {
+              {!isInvest && (() => {
                 const activeDays = new Set(goalDays);
                 const days = lastNDays(14);
                 return (
@@ -4159,7 +4338,7 @@ function VocabApp() {
                 );
               })()}
 
-              {(() => {
+              {!isInvest && (() => {
                 const today = todayStr();
                 const thisWeek = weekStartStr(today);
                 const thisMonth = today.slice(0, 7);
@@ -4223,7 +4402,7 @@ function VocabApp() {
                 );
               })()}
 
-              {(() => {
+              {!isInvest && (() => {
                 const learnedCount = (level5Log || []).length;
                 const nextMilestone = MILESTONES.find((m) => m.count > learnedCount);
                 return (
@@ -4257,7 +4436,7 @@ function VocabApp() {
               })()}
 
               <div className="vf-sub" style={{ margin: "22px 0 12px" }}>
-                Rozložení podle úrovně ({direction === "en-cz" ? "anglicky → česky" : "česky → anglicky"})
+                Rozložení podle úrovně ({dirLabel})
               </div>
               {counts.map(({ lvl, count }) => (
                 <div className="vf-stat-bar-row" key={lvl}>
@@ -4269,7 +4448,7 @@ function VocabApp() {
                 </div>
               ))}
 
-              {(() => {
+              {!isInvest && (() => {
                 // Monthly breakdown of words that first reached Level 5, counted
                 // from the date chosen in Nastavení (everything if none is set).
                 const countFrom = settings.learnedCountFrom || "";
@@ -4362,9 +4541,9 @@ function VocabApp() {
                   return (
                     <div key={c._id}>
                       <div className={isInvalid ? "vf-draft-row invalid" : "vf-draft-row"}>
-                        <input value={c.en} onChange={(e) => updateDraft(c._id, "en", e.target.value)} placeholder="english" />
+                        <input value={c.en} onChange={(e) => updateDraft(c._id, "en", e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
                         <span style={{ color: "#c9d5df" }}>—</span>
-                        <input value={c.cz} onChange={(e) => updateDraft(c._id, "cz", e.target.value)} placeholder="česky" />
+                        <input value={c.cz} onChange={(e) => updateDraft(c._id, "cz", e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} />
                         <button className="vf-icon-btn" onClick={() => removeDraft(c._id)}><X size={15} /></button>
                       </div>
                       {isInvalid && (
@@ -4420,9 +4599,9 @@ function VocabApp() {
       {screen === "review" && queue.length > 0 && (() => {
         const rawCard = queue[qIndex];
         const card = cards.find((c) => c.id === rawCard.id) || rawCard;
-        const front = settings.direction === "en-cz" ? card.en : card.cz;
-        const back = settings.direction === "en-cz" ? card.cz : card.en;
-        const curProg = getProgress(card, settings.direction);
+        const front = curDirection === "en-cz" ? card.en : card.cz;
+        const back = curDirection === "en-cz" ? card.cz : card.en;
+        const curProg = getProgress(card, curDirection);
         const curLvl = curProg.level === null || curProg.level === undefined ? -1 : curProg.level;
         const curLevelLabel = curLvl === -1 ? "Nové" : `Level ${curLvl + 1}`;
         const hintDisplay = back
@@ -4455,10 +4634,10 @@ function VocabApp() {
 
               {editingId === card.id ? (
                 <div className="vf-review-edit">
-                  <label className="vf-review-edit-label">Anglicky</label>
-                  <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder="english" />
-                  <label className="vf-review-edit-label">Česky</label>
-                  <input className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder="česky" />
+                  <label className="vf-review-edit-label">{isInvest ? "Pojem" : "Anglicky"}</label>
+                  <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
+                  <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
+                  <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} />
                   <div className="vf-review-edit-actions">
                     <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                     <button className="vf-btn" onClick={() => saveEdit(card.id)}>Uložit</button>
@@ -4469,24 +4648,14 @@ function VocabApp() {
               <div className="vf-card-wrap">
                 <div key={card.id} className={`vf-card${flipped ? " flipped" : ""}`} onClick={() => { setFlipped((f) => !f); resetExampleSentence(); }}>
                   <div className="vf-face">
-                    {settings.direction === "en-cz" ? (
-                      <button
+                    {!isInvest && (<button
                         className="vf-speak-btn-corner"
                         onClick={(e) => { e.stopPropagation(); toggleAutoSpeak(); }}
                         title={autoSpeakEnabled ? "Vypnout automatickou výslovnost" : "Zapnout automatickou výslovnost"}
                       >
                         {autoSpeakEnabled ? <Volume2 size={26} /> : <VolumeX size={26} />}
-                      </button>
-                    ) : (
-                      <button
-                        className="vf-speak-btn-corner"
-                        onClick={(e) => { e.stopPropagation(); toggleAutoSpeak(); }}
-                        title={autoSpeakEnabled ? "Vypnout automatickou výslovnost" : "Zapnout automatickou výslovnost"}
-                      >
-                        {autoSpeakEnabled ? <Volume2 size={26} /> : <VolumeX size={26} />}
-                      </button>
-                    )}
-                    {!flipped && (
+                      </button>)}
+                    {!flipped && !isInvest && (
                       <button
                         className="vf-hint-corner-btn"
                         disabled={hintLevel >= back.length}
@@ -4495,8 +4664,8 @@ function VocabApp() {
                         <Lightbulb size={15} /> Nápověda
                       </button>
                     )}
-                    <div className="vf-word">{front}</div>
-                    {settings.direction === "en-cz" && (
+                    <div className={wordCls(front)}>{front}</div>
+                    {!isInvest && curDirection === "en-cz" && (
                       <>
                         <button
                           className="vf-example-btn"
@@ -4512,26 +4681,16 @@ function VocabApp() {
                     {hintLevel > 0 && <div className="vf-hint-letters">{hintDisplay}</div>}
                   </div>
                   <div className="vf-face back">
-                    {settings.direction === "cz-en" ? (
-                      <button
+                    {!isInvest && (<button
                         className="vf-speak-btn-corner"
                         onClick={(e) => { e.stopPropagation(); toggleAutoSpeak(); }}
                         title={autoSpeakEnabled ? "Vypnout automatickou výslovnost" : "Zapnout automatickou výslovnost"}
                       >
                         {autoSpeakEnabled ? <Volume2 size={26} /> : <VolumeX size={26} />}
-                      </button>
-                    ) : (
-                      <button
-                        className="vf-speak-btn-corner"
-                        onClick={(e) => { e.stopPropagation(); toggleAutoSpeak(); }}
-                        title={autoSpeakEnabled ? "Vypnout automatickou výslovnost" : "Zapnout automatickou výslovnost"}
-                      >
-                        {autoSpeakEnabled ? <Volume2 size={26} /> : <VolumeX size={26} />}
-                      </button>
-                    )}
+                      </button>)}
                     <span className="vf-level-badge">{curLevelLabel}</span>
-                    <div className="vf-word">{back}</div>
-                    {settings.direction === "cz-en" && (
+                    <div className={wordCls(back)}>{back}</div>
+                    {!isInvest && curDirection === "cz-en" && (
                       <>
                         <button
                           className="vf-example-btn"
@@ -4549,7 +4708,7 @@ function VocabApp() {
               </div>
               {!flipped && !hintLevel && <div className="vf-hint">Klepni na kartičku pro odhalení</div>}
               {!flipped && hintLevel > 0 && <div className="vf-hint">Klepni na kartičku, nebo pokračuj v nápovědě</div>}
-              {!flipped && (
+              {!flipped && !isInvest && (
                 <div className="vf-hint-big-wrap">
                   <button
                     className="vf-hint-big-btn"
@@ -4562,9 +4721,9 @@ function VocabApp() {
               )}
               {flipped && (
                 <div className="vf-answer-row">
-                  <button className="vf-ans-btn dont" onClick={() => answer("dont")}><X size={18} />Neznám</button>
-                  <button className="vf-ans-btn almost" onClick={() => answer("almost")}><span className="vf-ans-tilde">~</span>Skoro</button>
-                  <button className="vf-ans-btn know" disabled={hintLevel > 0} onClick={() => answer("know")}><Check size={18} />Znám</button>
+                  <button className={`vf-ans-btn dont${pressedKey === "dont" ? " pressed" : ""}`} onClick={() => pressThen("dont", () => answer("dont"))}><X size={18} />Neznám</button>
+                  <button className={`vf-ans-btn almost${pressedKey === "almost" ? " pressed" : ""}`} onClick={() => pressThen("almost", () => answer("almost"))}><span className="vf-ans-tilde">~</span>Skoro</button>
+                  <button className={`vf-ans-btn know${pressedKey === "know" ? " pressed" : ""}`} disabled={hintLevel > 0} onClick={() => pressThen("know", () => answer("know"))}><Check size={18} />Znám</button>
                 </div>
               )}
               {flipped && hintLevel > 0 && (
@@ -4574,16 +4733,16 @@ function VocabApp() {
                 <div className="vf-skip-row">
                   <span className="vf-skip-label">Tohle je moc snadné, přeskočit rovnou na:</span>
                   <div className="vf-skip-buttons">
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 1 > curLvl} onClick={() => quickPromote(1)}>Level 2 · za 2 dny</button>
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 2 > curLvl} onClick={() => quickPromote(2)}>Level 3 · za 4 dny</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip1" ? " pressed" : ""}`} disabled={hintLevel > 0 && 1 > curLvl} onClick={() => pressThen("skip1", () => quickPromote(1))}>Level 2 · za 2 dny</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip2" ? " pressed" : ""}`} disabled={hintLevel > 0 && 2 > curLvl} onClick={() => pressThen("skip2", () => quickPromote(2))}>Level 3 · za 4 dny</button>
                   </div>
                   <div className="vf-skip-buttons" style={{ marginTop: 6 }}>
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 3 > curLvl} onClick={() => quickPromote(3)}>Level 4 · za týden</button>
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 4 > curLvl} onClick={() => quickPromote(4)}>Level 5 · za 14 dní</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip3" ? " pressed" : ""}`} disabled={hintLevel > 0 && 3 > curLvl} onClick={() => pressThen("skip3", () => quickPromote(3))}>Level 4 · za týden</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip4" ? " pressed" : ""}`} disabled={hintLevel > 0 && 4 > curLvl} onClick={() => pressThen("skip4", () => quickPromote(4))}>Level 5 · za 14 dní</button>
                   </div>
                   <div className="vf-skip-buttons" style={{ marginTop: 6 }}>
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 5 > curLvl} onClick={() => quickPromote(5)}>Level 6 · za 30 dní</button>
-                    <button className="vf-skip-btn" disabled={hintLevel > 0 && 6 > curLvl} onClick={() => quickPromote(6)}>Level 7 · za 60 dní</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip5" ? " pressed" : ""}`} disabled={hintLevel > 0 && 5 > curLvl} onClick={() => pressThen("skip5", () => quickPromote(5))}>Level 6 · za 30 dní</button>
+                    <button className={`vf-skip-btn${pressedKey === "skip6" ? " pressed" : ""}`} disabled={hintLevel > 0 && 6 > curLvl} onClick={() => pressThen("skip6", () => quickPromote(6))}>Level 7 · za 60 dní</button>
                   </div>
                 </div>
               )}
@@ -4614,8 +4773,8 @@ function VocabApp() {
       {screen === "problemReview" && problemQueue.length > 0 && (() => {
         const rawCard = problemQueue[problemIndex];
         const card = cards.find((c) => c.id === rawCard.id) || rawCard;
-        const front = settings.direction === "en-cz" ? card.en : card.cz;
-        const back = settings.direction === "en-cz" ? card.cz : card.en;
+        const front = curDirection === "en-cz" ? card.en : card.cz;
+        const back = curDirection === "en-cz" ? card.cz : card.en;
         const hintDisplay = back
           .split("")
           .map((ch, i) => (ch === " " ? " " : i < hintLevel ? ch : "_"))
@@ -4642,8 +4801,8 @@ function VocabApp() {
                   onClick={() => setProblemFlipped((f) => !f)}
                 >
                   <div className="vf-face">
-                    <span className="vf-tag">{settings.direction === "en-cz" ? "EN" : "CZ"}</span>
-                    {!problemFlipped && (
+                    <span className="vf-tag">{isInvest ? (curDirection === "en-cz" ? "Pojem" : "Vysvětlení") : curDirection === "en-cz" ? "EN" : "CZ"}</span>
+                    {!problemFlipped && !isInvest && (
                       <button
                         className="vf-hint-corner-btn"
                         disabled={hintLevel >= back.length}
@@ -4652,8 +4811,8 @@ function VocabApp() {
                         <Lightbulb size={15} /> Nápověda
                       </button>
                     )}
-                    <div className="vf-word">{front}</div>
-                    {settings.direction === "en-cz" && (
+                    <div className={wordCls(front)}>{front}</div>
+                    {!isInvest && curDirection === "en-cz" && (
                       <button
                         className="vf-speak-btn"
                         onClick={(e) => { e.stopPropagation(); speakEnglish(card.en); }}
@@ -4665,9 +4824,9 @@ function VocabApp() {
                     {hintLevel > 0 && <div className="vf-hint-letters">{hintDisplay}</div>}
                   </div>
                   <div className="vf-face back">
-                    <span className="vf-tag">{settings.direction === "en-cz" ? "CZ" : "EN"}</span>
-                    <div className="vf-word">{back}</div>
-                    {settings.direction === "cz-en" && (
+                    <span className="vf-tag">{isInvest ? (curDirection === "en-cz" ? "Vysvětlení" : "Pojem") : curDirection === "en-cz" ? "CZ" : "EN"}</span>
+                    <div className={wordCls(back)}>{back}</div>
+                    {!isInvest && curDirection === "cz-en" && (
                       <button
                         className="vf-speak-btn"
                         onClick={(e) => { e.stopPropagation(); speakEnglish(card.en); }}
@@ -4763,10 +4922,12 @@ function VocabApp() {
             <BarChart size={18} />
             Statistika
           </button>
+          {!isInvest && (
           <button className={`vf-bottom-nav-item${screen === "packs" ? " active" : ""}`} onClick={() => setScreen("packs")}>
             <Package size={18} />
             Balíčky
           </button>
+          )}
           <button className={`vf-bottom-nav-item${screen === "backup" ? " active" : ""}`} onClick={() => setScreen("backup")}>
             <Download size={18} />
             Záloha
