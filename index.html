@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.80 · 2026-11-13";
+const APP_VERSION = "v2.81 · 2026-11-19";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -149,6 +149,10 @@ const CHANGELOG = {
   "v2.75 · 2026-11-03": [
     "Nadpisy v záhlaví (např. Opakování) jsou přesně vycentrované",
   ],
+  "v2.81 · 2026-11-19": [
+    "Záchrana řady: když jsi včera vynechal den a dnes se učíš víc než dvojnásobek denního cíle, appka nabídne obnovení řady (2× za 30 dní)",
+    "Zachráněný den je v kalendáři oranžový",
+  ],
   "v2.80 · 2026-11-13": [
     "Obarvení stisknutého tlačítka při opakování je kratší a svižnější",
   ],
@@ -183,6 +187,13 @@ const ACTIVITY_DAYS_KEY = "vocab-activity-days";
 const GOAL_DAYS_KEY = "vocab-goal-days";
 const MINUTES_LOG_KEY = "vocab-minutes-log";
 const DECK_KEY = "vocab-active-deck";
+const RESCUED_DAYS_KEY = "vocab-rescued-days";
+// Streak rescue: after losing the streak, studying RESCUE_MULTIPLIER x the
+// daily goal on that same day offers to restore it (max RESCUE_LIMIT times
+// per RESCUE_WINDOW_DAYS days).
+const RESCUE_MULTIPLIER = 2;
+const RESCUE_LIMIT = 2;
+const RESCUE_WINDOW_DAYS = 30;
 // Decks ("sady"): separate worlds of cards with their own review, stats and
 // problem list. Cards without a `deck` field belong to the English deck.
 const DECKS = [
@@ -199,7 +210,8 @@ const SCHEMA_VERSION_KEY = "vocab-schema-version";
 //  8 = backups can include `goalDays` (days the daily learning goal was met)
 //  9 = backups can include `minutesLog` ({ "YYYY-MM-DD": minutes studied })
 // 10 = cards carry `deck` ("en" | "invest"); missing means "en"
-const DATA_SCHEMA_VERSION = 10;
+// 11 = backups can include `rescuedDays` (days whose streak was rescued)
+const DATA_SCHEMA_VERSION = 11;
 
 // Textarea for multi-line definitions (investing deck), plain input otherwise.
 function DefInput({ multiline, ...props }) {
@@ -585,6 +597,40 @@ function VocabApp() {
   // squares in the 14-day calendar.
   const [goalDays, setGoalDays] = useState([]);
   const [goalDaysLoaded, setGoalDaysLoaded] = useState(false);
+  // Missed days whose streak was rescued (shown orange in the calendar; also
+  // used to limit how often a rescue can be used).
+  const [rescuedDays, setRescuedDays] = useState([]);
+  const [rescueDismissed, setRescueDismissed] = useState(false);
+  const rescueInfo = (() => {
+    if (!loaded || activeDeck !== "en") return null;
+    const today = todayStr();
+    if (streakData.minutesDate !== today) return null;
+    if (streakData.minutesToday < (settings.dailyGoalMinutes || 20) * RESCUE_MULTIPLIER) return null;
+    const yesterday = addDays(today, -1);
+    let base = null;
+    if (streakData.rescuable && streakData.rescuable.missedDate === yesterday) base = streakData.rescuable;
+    else if (streakData.streakCreditedForDate === addDays(today, -2) && streakData.streak >= 2) {
+      base = { streak: streakData.streak, missedDate: yesterday };
+    }
+    if (!base) return null;
+    if (rescuedDays.includes(base.missedDate)) return null;
+    const used = rescuedDays.filter((d) => d > addDays(today, -RESCUE_WINDOW_DAYS)).length;
+    if (used >= RESCUE_LIMIT) return null;
+    return { ...base, left: RESCUE_LIMIT - used };
+  })();
+  function acceptRescue() {
+    if (!rescueInfo) return;
+    const info = rescueInfo;
+    setStreakData((prev) => {
+      // old streak + the rescued (missed) day + today
+      const next = { ...prev, streak: info.streak + 2, rescuable: null };
+      window.storage.set(STREAK_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    const nextRescued = [...rescuedDays, info.missedDate].sort();
+    setRescuedDays(nextRescued);
+    window.storage.set(RESCUED_DAYS_KEY, JSON.stringify(nextRescued)).catch(() => {});
+  }
   // Minutes of active review per day ({ "YYYY-MM-DD": minutes }), for the
   // weekly/monthly study-time stats. Recorded from the same 20-second timer
   // that drives the daily goal.
@@ -787,7 +833,7 @@ function VocabApp() {
       });
       setStreakData((prev) => {
         const today = todayStr();
-        let { minutesToday, minutesDate, streak, streakCreditedForDate } = prev;
+        let { minutesToday, minutesDate, streak, streakCreditedForDate, rescuable } = prev;
         if (minutesDate !== today) {
           minutesToday = 0;
           minutesDate = today;
@@ -795,10 +841,14 @@ function VocabApp() {
         minutesToday += TICK_SECONDS / 60;
         if (minutesToday >= goalMinutes && streakCreditedForDate !== today) {
           const yesterday = addDays(today, -1);
+          // Exactly one day was missed: remember the lost streak so it can be rescued today.
+          if (streakCreditedForDate === addDays(today, -2) && streak >= 2) {
+            rescuable = { streak, missedDate: yesterday };
+          }
           streak = streakCreditedForDate === yesterday ? streak + 1 : 1;
           streakCreditedForDate = today;
         }
-        const next = { minutesToday, minutesDate, streak, streakCreditedForDate };
+        const next = { minutesToday, minutesDate, streak, streakCreditedForDate, rescuable: rescuable || null };
         window.storage.set(STREAK_KEY, JSON.stringify(next)).catch(() => {});
         return next;
       });
@@ -895,6 +945,10 @@ function VocabApp() {
         if (gd) setGoalDays(JSON.parse(gd.value));
       } catch {}
       setGoalDaysLoaded(true);
+      try {
+        const rd = await window.storage.get(RESCUED_DAYS_KEY);
+        if (rd) setRescuedDays(JSON.parse(rd.value));
+      } catch {}
       try {
         const dk = await window.storage.get(DECK_KEY);
         if (dk && DECKS.some((d) => d.id === dk.value)) setActiveDeck(dk.value);
@@ -1534,6 +1588,7 @@ function VocabApp() {
       level5Log,
       activityDays,
       goalDays,
+      rescuedDays,
       minutesLog,
       reviewLog,
     };
@@ -1634,6 +1689,9 @@ function VocabApp() {
           });
           setPendingImportMinutes(clean);
         }
+        if (Array.isArray(data.rescuedDays)) {
+          setPendingImportRescued(data.rescuedDays.filter((d) => typeof d === "string"));
+        }
         if (Array.isArray(data.goalDays)) {
           setPendingImportGoalDays(data.goalDays.filter((d) => typeof d === "string"));
         }
@@ -1653,6 +1711,7 @@ function VocabApp() {
   const [pendingImportActivityDays, setPendingImportActivityDays] = useState(null);
   const [pendingImportReviewLog, setPendingImportReviewLog] = useState(null);
   const [pendingImportGoalDays, setPendingImportGoalDays] = useState(null);
+  const [pendingImportRescued, setPendingImportRescued] = useState(null);
   const [pendingImportMinutes, setPendingImportMinutes] = useState(null);
 
   function saveLevel5Log(next) {
@@ -1697,6 +1756,11 @@ function VocabApp() {
       setMinutesLog(mergedMin);
       window.storage.set(MINUTES_LOG_KEY, JSON.stringify(mergedMin)).catch(() => {});
     }
+    if (pendingImportRescued) {
+      const mergedRescued = (mode === "replace" ? pendingImportRescued : Array.from(new Set([...(rescuedDays || []), ...pendingImportRescued]))).sort();
+      setRescuedDays(mergedRescued);
+      window.storage.set(RESCUED_DAYS_KEY, JSON.stringify(mergedRescued)).catch(() => {});
+    }
     if (pendingImportGoalDays) {
       const mergedGoal = (mode === "replace" ? pendingImportGoalDays : Array.from(new Set([...(goalDays || []), ...pendingImportGoalDays]))).sort();
       setGoalDays(mergedGoal);
@@ -1733,6 +1797,7 @@ function VocabApp() {
     setPendingImportActivityDays(null);
     setPendingImportReviewLog(null);
     setPendingImportGoalDays(null);
+    setPendingImportRescued(null);
     setPendingImportMinutes(null);
   }
   function cancelImport() {
@@ -1742,6 +1807,7 @@ function VocabApp() {
     setPendingImportActivityDays(null);
     setPendingImportReviewLog(null);
     setPendingImportGoalDays(null);
+    setPendingImportRescued(null);
     setPendingImportMinutes(null);
     setImportError("");
   }
@@ -2937,6 +3003,9 @@ function VocabApp() {
     .vf-calendar-cell .box.active {
       background: linear-gradient(180deg, #6fc79a 0%, var(--green) 100%);
     }
+    .vf-calendar-cell .box.rescued {
+      background: linear-gradient(180deg, #ffc15e 0%, #f08c00 100%);
+    }
     .vf-calendar-cell .box.today { box-shadow: 0 0 0 2px var(--primary); }
     .vf-calendar-cell .lbl { font-size: 9px; color: var(--ink-soft); font-weight: 600; }
     .vf-badge-grid { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -3322,6 +3391,22 @@ function VocabApp() {
       {updateAvailable && (
         <div className="vf-update-banner" onClick={() => window.location.reload()}>
           <RotateCcw size={14} /> Nová verze čeká, až doopakuješ — klepnutím obnovit hned
+        </div>
+      )}
+
+      {rescueInfo && !rescueDismissed && !showChangelog && (
+        <div className="vf-modal-backdrop">
+          <div className="vf-modal-card">
+            <div className="vf-modal-title">Zachránit řadu?</div>
+            <p style={{ fontSize: 14, color: "#33425e", lineHeight: 1.5, margin: "0 0 10px" }}>
+              Včera jsi nesplnil denní cíl, takže se ti řada vynulovala. Dnes jsi ale učil víc než dvojnásobek cíle, a tak můžeš obnovit řadu <b>{rescueInfo.streak} dní</b>. Po záchraně bude tvoje řada <b>{rescueInfo.streak + 2} dní</b>.
+            </p>
+            <p style={{ fontSize: 12, color: "#4a6580", margin: "0 0 12px" }}>
+              Záchranu můžeš použít {RESCUE_LIMIT}× za {RESCUE_WINDOW_DAYS} dní, zbývá ti {rescueInfo.left}.
+            </p>
+            <button className="vf-btn" onClick={acceptRescue}>Zachránit řadu</button>
+            <button className="vf-btn secondary" style={{ marginTop: 8 }} onClick={() => setRescueDismissed(true)}>Ne, díky</button>
+          </div>
         </div>
       )}
 
@@ -4327,17 +4412,18 @@ function VocabApp() {
 
               {!isInvest && (() => {
                 const activeDays = new Set(goalDays);
+                const rescuedSet = new Set(rescuedDays);
                 const days = lastNDays(14);
                 return (
                   <>
                     <div className="vf-sub" style={{ margin: "22px 0 4px" }}>Posledních 14 dní</div>
                     <p style={{ fontSize: 11.5, color: "#4a6580", margin: "0 0 10px" }}>
-                      Zelený den = splnil jsi denní cíl učení. Dny před poslední sérií appka zpětně nezná, ty jsou šedé.
+                      Zelený den = splnil jsi denní cíl učení. Oranžový den = řada zachráněná dvojnásobným učením následující den. Dny před poslední sérií appka zpětně nezná, ty jsou šedé.
                     </p>
                     <div className="vf-calendar-grid">
                       {days.map((d) => (
                         <div className="vf-calendar-cell" key={d}>
-                          <div className={`box${activeDays.has(d) ? " active" : ""}${d === today ? " today" : ""}`} title={d} />
+                          <div className={`box${rescuedSet.has(d) ? " rescued" : activeDays.has(d) ? " active" : ""}${d === today ? " today" : ""}`} title={d} />
                           <span className="lbl">{weekdayLetter(d)}</span>
                         </div>
                       ))}
