@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.81 · 2026-11-19";
+const APP_VERSION = "v2.83 · 2026-11-23";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -149,6 +149,12 @@ const CHANGELOG = {
   "v2.75 · 2026-11-03": [
     "Nadpisy v záhlaví (např. Opakování) jsou přesně vycentrované",
   ],
+  "v2.83 · 2026-11-23": [
+    "Hledání duplicit: český překlad s čárkou se rozdělí na jednotlivé významy, takže „Nedbalý“ a „Nepatrný, nedbalý“ se najdou jako stejný význam",
+  ],
+  "v2.82 · 2026-11-19": [
+    "Nový odznak: když dosáhneš milníku (250, 500, 1000 …), po skončení opakování vyskočí oslavné okno",
+  ],
   "v2.81 · 2026-11-19": [
     "Záchrana řady: když jsi včera vynechal den a dnes se učíš víc než dvojnásobek denního cíle, appka nabídne obnovení řady (2× za 30 dní)",
     "Zachráněný den je v kalendáři oranžový",
@@ -188,6 +194,7 @@ const GOAL_DAYS_KEY = "vocab-goal-days";
 const MINUTES_LOG_KEY = "vocab-minutes-log";
 const DECK_KEY = "vocab-active-deck";
 const RESCUED_DAYS_KEY = "vocab-rescued-days";
+const BADGE_SEEN_KEY = "vocab-badge-seen"; // highest milestone already celebrated
 // Streak rescue: after losing the streak, studying RESCUE_MULTIPLIER x the
 // daily goal on that same day offers to restore it (max RESCUE_LIMIT times
 // per RESCUE_WINDOW_DAYS days).
@@ -334,7 +341,7 @@ function escapeRegExp(str) {
 // Finds three kinds of likely-duplicate word entries, all diacritics- and
 // case-insensitive:
 // - enGroups: cards whose English text matches exactly ("aware" / "Áware")
-// - czGroups: cards whose Czech text matches exactly
+// - czGroups: cards that share a Czech meaning (translations are split at "," ";" "/")
 // - phrasePairs: pairs where one card's English text appears as a whole
 //   word/phrase inside the other's ("aware" inside "Are you aware") — these
 //   aren't identical, so they can't be grouped by a simple key, hence pairs
@@ -344,14 +351,34 @@ function findDuplicates(cards) {
   const czGroupMap = {};
   list.forEach((c) => {
     const enKey = normalizeSearch(c.en.trim());
-    const czKey = normalizeSearch(c.cz.trim());
     if (!enGroupMap[enKey]) enGroupMap[enKey] = [];
     enGroupMap[enKey].push(c);
-    if (!czGroupMap[czKey]) czGroupMap[czKey] = [];
-    czGroupMap[czKey].push(c);
+    // A Czech translation can hold several meanings ("Nepatrný, nedbalý"), so
+    // each meaning counts separately: "Sloppy — Nedbalý" and "Careless —
+    // Nepatrný, nedbalý" share the meaning "nedbalý".
+    const meanings = new Map();
+    c.cz.replace(/\([^)]*\)/g, " ").split(/[,;\/]/).forEach((part) => {
+      const raw = part.trim();
+      const key = normalizeSearch(raw);
+      if (key.length >= 2 && !meanings.has(key)) meanings.set(key, raw);
+    });
+    meanings.forEach((raw, key) => {
+      if (!czGroupMap[key]) czGroupMap[key] = { meaning: raw, cards: [] };
+      czGroupMap[key].cards.push(c);
+    });
   });
   const enGroups = Object.values(enGroupMap).filter((g) => g.length > 1);
-  const czGroups = Object.values(czGroupMap).filter((g) => g.length > 1);
+  const seenCzSets = new Set();
+  const czGroups = [];
+  Object.values(czGroupMap).forEach((g) => {
+    if (g.cards.length < 2) return;
+    const setKey = g.cards.map((c) => c.id).sort().join("|");
+    if (seenCzSets.has(setKey)) return; // same cards already listed under another shared meaning
+    seenCzSets.add(setKey);
+    const arr = g.cards.slice();
+    arr.meaning = g.meaning;
+    czGroups.push(arr);
+  });
 
   const phrasePairs = [];
   // Precompute once per card: normalized text padded with spaces, so a
@@ -601,6 +628,33 @@ function VocabApp() {
   // used to limit how often a rescue can be used).
   const [rescuedDays, setRescuedDays] = useState([]);
   const [rescueDismissed, setRescueDismissed] = useState(false);
+  // Newly earned milestone badge, celebrated in a small dialog (shown once
+  // review is over, never mid-card). Badges already owned when this feature
+  // first runs are marked as seen silently.
+  const [newBadge, setNewBadge] = useState(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const count = level5Log.length;
+    const earned = MILESTONES.filter((m) => count >= m.count);
+    const top = earned.length ? earned[earned.length - 1] : null;
+    const topCount = top ? top.count : 0;
+    (async () => {
+      let seen = null;
+      try {
+        const r = await window.storage.get(BADGE_SEEN_KEY);
+        if (r) seen = Number(r.value);
+      } catch {}
+      if (seen === null || Number.isNaN(seen)) {
+        window.storage.set(BADGE_SEEN_KEY, String(topCount)).catch(() => {});
+      } else if (topCount > seen) {
+        setNewBadge(top);
+      }
+    })();
+  }, [loaded, level5Log.length]);
+  function dismissBadge() {
+    if (newBadge) window.storage.set(BADGE_SEEN_KEY, String(newBadge.count)).catch(() => {});
+    setNewBadge(null);
+  }
   const rescueInfo = (() => {
     if (!loaded || activeDeck !== "en") return null;
     const today = todayStr();
@@ -3008,6 +3062,8 @@ function VocabApp() {
     }
     .vf-calendar-cell .box.today { box-shadow: 0 0 0 2px var(--primary); }
     .vf-calendar-cell .lbl { font-size: 9px; color: var(--ink-soft); font-weight: 600; }
+    .vf-badge-pop { font-size: 64px; line-height: 1.1; animation: vfBadgePop 0.5s ease-out; }
+    @keyframes vfBadgePop { 0% { transform: scale(0.3); opacity: 0; } 70% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); } }
     .vf-badge-grid { display: flex; flex-wrap: wrap; gap: 10px; }
     .vf-badge {
       flex: 1 1 calc(33.333% - 8px);
@@ -3410,6 +3466,20 @@ function VocabApp() {
         </div>
       )}
 
+      {newBadge && !["review", "problemReview"].includes(screen) && !showChangelog && !(rescueInfo && !rescueDismissed) && (
+        <div className="vf-modal-backdrop">
+          <div className="vf-modal-card" style={{ textAlign: "center" }}>
+            <div className="vf-badge-pop">🏅</div>
+            <div className="vf-modal-title">Nový odznak!</div>
+            <p style={{ fontFamily: "'Caveat', cursive", fontSize: 30, margin: "0 0 6px", color: "var(--ink)" }}>{newBadge.name}</p>
+            <p style={{ fontSize: 14, color: "#33425e", lineHeight: 1.5, margin: "0 0 14px" }}>
+              Naučil ses už {newBadge.count} slovíček. Skvělá práce!
+            </p>
+            <button className="vf-btn" onClick={dismissBadge}>Skvělé</button>
+          </div>
+        </div>
+      )}
+
       {showChangelog && CHANGELOG[APP_VERSION] && (
         <div className="vf-modal-backdrop" onClick={() => setShowChangelog(false)}>
           <div className="vf-modal-card" onClick={(e) => e.stopPropagation()}>
@@ -3597,6 +3667,9 @@ function VocabApp() {
                   <div className="vf-sub" style={{ margin: "18px 0 10px" }}>Stejný český překlad</div>
                   {czGroups.map((group, i) => (
                     <div className="vf-problem-card" key={`cz-${i}`}>
+                      {group.meaning && (
+                        <div style={{ fontSize: 12, color: "#4a6580", marginBottom: 6 }}>Společný význam: „{group.meaning}"</div>
+                      )}
                       {group.map((c) =>
                         editingId === c.id ? (
                           <div className="vf-review-edit" key={c.id} style={{ margin: "0 0 10px" }}>
