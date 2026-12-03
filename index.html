@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.85 · 2026-12-01";
+const APP_VERSION = "v2.86 · 2026-12-03";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -148,6 +148,9 @@ const CHANGELOG = {
   ],
   "v2.75 · 2026-11-03": [
     "Nadpisy v záhlaví (např. Opakování) jsou přesně vycentrované",
+  ],
+  "v2.86 · 2026-12-03": [
+    "Tapeta: nově 10 nejproblémovějších slovíček ve dvou sloupcích (5 vlevo, 5 vpravo)",
   ],
   "v2.85 · 2026-12-01": [
     "Úvodní obrazovka: karta s 5 nejproblémovějšími slovíčky (anglicky i česky)",
@@ -408,10 +411,11 @@ function findDuplicates(cards) {
 }
 
 // Draws a phone-sized wallpaper (PNG data URL) listing the given cards, so the
-// problem words can be seen every time the phone is unlocked. The top third
-// is left empty for the lock-screen clock.
+// problem words can be seen every time the phone is unlocked. Up to 5 words
+// go in one column, 6-10 in two columns. The top is left empty for the
+// lock-screen clock and widgets.
 function makeWallpaper(items, heading) {
-  const W = 1080, H = 2340;
+  const W = 1080, H = 2400;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -422,7 +426,9 @@ function makeWallpaper(items, heading) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
   const FONT = "'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  const maxW = W - 180;
+  const MARGIN = 70, GUTTER = 50;
+  const twoCols = items.length > 5;
+  const colW = twoCols ? (W - 2 * MARGIN - GUTTER) / 2 : W - 2 * MARGIN;
   const wrap = (text, font, maxLines) => {
     ctx.font = font;
     const words = String(text).replace(/\s+/g, " ").trim().split(" ");
@@ -430,51 +436,61 @@ function makeWallpaper(items, heading) {
     let cur = "";
     for (const w of words) {
       const test = cur ? cur + " " + w : w;
-      if (ctx.measureText(test).width <= maxW || !cur) cur = test;
+      if (ctx.measureText(test).width <= colW || !cur) cur = test;
       else { lines.push(cur); cur = w; }
     }
     if (cur) lines.push(cur);
     if (lines.length > maxLines) {
       const kept = lines.slice(0, maxLines);
       let last = kept[maxLines - 1];
-      while (last.length > 1 && ctx.measureText(last + "…").width > maxW) last = last.slice(0, -1);
+      while (last.length > 1 && ctx.measureText(last + "…").width > colW) last = last.slice(0, -1);
       kept[maxLines - 1] = last + "…";
       return kept;
     }
     return lines;
   };
   const top = 1020, bottom = H - 300;
-  let scale = 1;
-  let layout = [];
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const enSize = Math.round(66 * scale), czSize = Math.round(46 * scale), gap = Math.round(64 * scale);
-    layout = [];
-    let y = top + 110;
-    items.forEach((it) => {
-      const enLines = wrap(it.en, `700 ${enSize}px ${FONT}`, 2);
-      const czLines = wrap(it.cz, `400 ${czSize}px ${FONT}`, 2);
-      layout.push({ enLines, czLines, enSize, czSize, y });
-      y += enLines.length * enSize * 1.2 + czLines.length * czSize * 1.25 + gap;
+  const columns = twoCols ? [items.slice(0, 5), items.slice(5, 10)] : [items];
+  let scale = twoCols ? 0.88 : 1;
+  let layouts = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const enSize = Math.round(66 * scale), czSize = Math.round(46 * scale), gap = Math.round(60 * scale);
+    layouts = [];
+    let fits = true;
+    columns.forEach((col) => {
+      const layout = [];
+      let y = top + 110;
+      col.forEach((it) => {
+        const enLines = wrap(it.en, `700 ${enSize}px ${FONT}`, 2);
+        const czLines = wrap(it.cz, `400 ${czSize}px ${FONT}`, 2);
+        layout.push({ enLines, czLines, enSize, czSize, y });
+        y += enLines.length * enSize * 1.2 + czLines.length * czSize * 1.25 + gap;
+      });
+      if (y - gap > bottom) fits = false;
+      layouts.push(layout);
     });
-    if (y - gap <= bottom) break;
-    scale -= 0.12;
+    if (fits) break;
+    scale -= 0.1;
   }
   ctx.textBaseline = "top";
   ctx.fillStyle = "rgba(255,255,255,0.55)";
   ctx.font = `600 34px ${FONT}`;
   if ("letterSpacing" in ctx) ctx.letterSpacing = "6px";
-  ctx.fillText(heading.toUpperCase(), 90, top);
+  ctx.fillText(heading.toUpperCase(), MARGIN, top);
   if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
   ctx.fillStyle = "rgba(255,255,255,0.25)";
-  ctx.fillRect(90, top + 64, 120, 4);
-  layout.forEach((l) => {
-    let y = l.y;
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${l.enSize}px ${FONT}`;
-    l.enLines.forEach((t) => { ctx.fillText(t, 90, y); y += l.enSize * 1.2; });
-    ctx.fillStyle = "#c4cbff";
-    ctx.font = `400 ${l.czSize}px ${FONT}`;
-    l.czLines.forEach((t) => { ctx.fillText(t, 90, y); y += l.czSize * 1.25; });
+  ctx.fillRect(MARGIN, top + 64, 120, 4);
+  layouts.forEach((layout, ci) => {
+    const x = MARGIN + ci * (colW + GUTTER);
+    layout.forEach((l) => {
+      let y = l.y;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${l.enSize}px ${FONT}`;
+      l.enLines.forEach((t) => { ctx.fillText(t, x, y); y += l.enSize * 1.2; });
+      ctx.fillStyle = "#c4cbff";
+      ctx.font = `400 ${l.czSize}px ${FONT}`;
+      l.czLines.forEach((t) => { ctx.fillText(t, x, y); y += l.czSize * 1.25; });
+    });
   });
   return canvas.toDataURL("image/png");
 }
@@ -1325,7 +1341,7 @@ function VocabApp() {
   }
   const [wallpaperUrl, setWallpaperUrl] = useState(null);
   function openWallpaper() {
-    const top = getTopProblems(5);
+    const top = getTopProblems(10);
     if (top.length === 0) return;
     const url = makeWallpaper(top.map((x) => ({ en: x.card.en, cz: x.card.cz })), isInvest ? "Problémové pojmy" : "Problémová slovíčka");
     setWallpaperUrl(url);
@@ -3973,7 +3989,7 @@ function VocabApp() {
             )}
             {getProblemCards(curDirection).length > 0 && (
               <button className="vf-btn secondary" style={{ marginBottom: 18 }} onClick={openWallpaper}>
-                Vytvořit tapetu s top 5
+                Vytvořit tapetu (top 10)
               </button>
             )}
             {getProblemCards(curDirection).map(({ card: c, dontCount }) => (
