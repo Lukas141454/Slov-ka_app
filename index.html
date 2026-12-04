@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.86 · 2026-12-03";
+const APP_VERSION = "v2.87 · 2026-12-04";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -148,6 +148,9 @@ const CHANGELOG = {
   ],
   "v2.75 · 2026-11-03": [
     "Nadpisy v záhlaví (např. Opakování) jsou přesně vycentrované",
+  ],
+  "v2.87 · 2026-12-04": [
+    "Z úvodní obrazovky zmizela karta s problémovými slovíčky (nápověda). Tapetu vytvoříš na obrazovce Problémová slovíčka",
   ],
   "v2.86 · 2026-12-03": [
     "Tapeta: nově 10 nejproblémovějších slovíček ve dvou sloupcích (5 vlevo, 5 vpravo)",
@@ -3766,23 +3769,6 @@ function VocabApp() {
                 </button>
               )}
             </div>
-
-            {getTopProblems(5).length > 0 && (
-              <div className="vf-top-problems">
-                <div className="vf-tp-head">
-                  <button className="vf-tp-title" onClick={() => setScreen("problems")}>
-                    <AlertTriangle size={15} /> {isInvest ? "Pojmy k procvičení" : "Slovíčka k procvičení"}
-                  </button>
-                  <button className="vf-tp-wall" onClick={openWallpaper}>Vytvořit tapetu</button>
-                </div>
-                {getTopProblems(5).map(({ card: c }) => (
-                  <div className="vf-tp-item" key={c.id}>
-                    <span className="en">{c.en}</span>
-                    <span className="cz">{c.cz}</span>
-                  </div>
-                ))}
-              </div>
-            )}
 
             {cards.length === 0 && (
               <div className="vf-empty">{isInvest ? "Zatím žádné kartičky. Přidej první pojem." : "Zatím žádné kartičky. Přidej první slovíčka."}</div>
