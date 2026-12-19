@@ -77,7 +77,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.87 · 2026-12-04";
+const APP_VERSION = "v2.88 · 2026-12-16";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -190,6 +190,9 @@ const CHANGELOG = {
   ],
   "v2.76 · 2026-11-05": [
     "Statistiky: čas učení — minuty za tento týden a měsíc a přehled posledních týdnů a měsíců (zaznamenává se od teď)",
+  ],
+  "v2.88 · 2026-12-16": [
+    "Při úpravě slovíčka v Seznamu jde teď přímo nastavit jeho level",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -2074,11 +2077,17 @@ function VocabApp() {
   const [editingId, setEditingId] = useState(null);
   const [editEn, setEditEn] = useState("");
   const [editCz, setEditCz] = useState("");
+  const [editLevel, setEditLevel] = useState(-1);
+  const cardLevel = (c) => {
+    const l = getProgress(c, curDirection).level;
+    return l === null || l === undefined ? -1 : l;
+  };
 
   function startEdit(card) {
     setEditingId(card.id);
     setEditEn(card.en);
     setEditCz(card.cz);
+    setEditLevel(cardLevel(card));
   }
   function cancelEdit() {
     setEditingId(null);
@@ -2087,11 +2096,49 @@ function VocabApp() {
   }
   function saveEdit(id) {
     if (!editEn.trim() || !editCz.trim()) return;
+    const target = cards.find((c) => c.id === id);
+    const direction = curDirection;
+    const curLvl = target ? cardLevel(target) : -1;
+    const levelChanged = !!target && editLevel !== curLvl;
+    const justReachedLevel5 = levelChanged && editLevel >= 0 ? logLevel5IfNeeded(target, editLevel) : false;
     saveCards(
-      cards.map((c) => (c.id === id ? { ...c, en: editEn.trim(), cz: editCz.trim() } : c))
+      cards.map((c) => {
+        if (c.id !== id) return c;
+        let next = { ...c, en: editEn.trim(), cz: editCz.trim() };
+        if (levelChanged) {
+          const prog = getProgress(c, direction);
+          let newDontCount = prog.dontCount || 0;
+          if (editLevel === -1) {
+            next = withProgress(next, direction, { level: null, nextDue: null, lastReviewed: null, dontCount: newDontCount });
+          } else {
+            // Same rules as the manual level buttons while reviewing.
+            if (curLvl - editLevel >= 2) newDontCount += 2;
+            if (editLevel >= 4 && editLevel > curLvl) newDontCount = 0;
+            next = withProgress(next, direction, {
+              level: editLevel,
+              nextDue: addDays(todayStr(), INTERVALS[editLevel]),
+              lastReviewed: todayStr(),
+              dontCount: newDontCount,
+            });
+            if (justReachedLevel5) next = { ...next, reachedLevel5: true };
+          }
+        }
+        return next;
+      })
     );
     cancelEdit();
   }
+  const levelSelectEl = (
+    <>
+      <label className="vf-review-edit-label">Level ({dirLabel})</label>
+      <select className="vf-review-edit-input" value={editLevel} onChange={(e) => setEditLevel(parseInt(e.target.value, 10))} style={{ marginBottom: 12 }}>
+        <option value={-1}>Nové (ještě neprocvičované)</option>
+        {INTERVALS.map((d, i) => (
+          <option key={i} value={i}>{`Level ${i + 1} · za ${d} dní`}</option>
+        ))}
+      </select>
+    </>
+  );
 
   const styles = `
     @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700&display=swap');
@@ -3838,6 +3885,7 @@ function VocabApp() {
                             <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
                             <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
                             <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
+                            {levelSelectEl}
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -3880,6 +3928,7 @@ function VocabApp() {
                             <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
                             <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
                             <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
+                            {levelSelectEl}
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -3922,6 +3971,7 @@ function VocabApp() {
                             <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
                             <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
                             <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
+                            {levelSelectEl}
                             <div className="vf-review-edit-actions">
                               <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                               <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
@@ -4527,6 +4577,7 @@ function VocabApp() {
                           <input className="vf-review-edit-input" value={editEn} onChange={(e) => setEditEn(e.target.value)} placeholder={isInvest ? "pojem" : "english"} />
                           <label className="vf-review-edit-label">{isInvest ? "Vysvětlení" : "Česky"}</label>
                           <DefInput multiline={isInvest} className="vf-review-edit-input" value={editCz} onChange={(e) => setEditCz(e.target.value)} placeholder={isInvest ? "vysvětlení" : "česky"} style={{ marginBottom: 12 }} />
+                          {levelSelectEl}
                           <div className="vf-review-edit-actions">
                             <button className="vf-btn secondary" onClick={cancelEdit}>Zrušit</button>
                             <button className="vf-btn" onClick={() => saveEdit(c.id)}>Uložit</button>
