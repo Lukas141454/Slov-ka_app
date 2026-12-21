@@ -78,7 +78,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.92 · 2026-12-20";
+const APP_VERSION = "v2.94 · 2026-12-21";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -206,6 +206,12 @@ const CHANGELOG = {
   ],
   "v2.92 · 2026-12-20": [
     "Nastavení: přepínač vzhledu — světlý (výchozí) / tmavý / podle telefonu; kdykoli jde vrátit zpět",
+  ],
+  "v2.93 · 2026-12-21": [
+    "Domů: po ztrátě řady appka hned ukáže oranžový pruh, že ji jde zachránit dvojnásobným učením, a kolik minut ještě zbývá",
+  ],
+  "v2.94 · 2026-12-21": [
+    "Domů: tlačítko Přidat slovíčka má vlastní barvu (zelenou) ve stejném stylu jako Problémová slovíčka",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -834,6 +840,26 @@ function VocabApp() {
     const used = rescuedDays.filter((d) => d > addDays(today, -RESCUE_WINDOW_DAYS)).length;
     if (used >= RESCUE_LIMIT) return null;
     return { ...base, left: RESCUE_LIMIT - used };
+  })();
+  // Hint shown on Home from the moment the streak was lost (yesterday) until it
+  // is rescued: how much more to study today to get it back.
+  const rescueHint = (() => {
+    if (!loaded || activeDeck !== "en") return null;
+    const today = todayStr();
+    const yesterday = addDays(today, -1);
+    let base = null;
+    if (streakData.rescuable && streakData.rescuable.missedDate === yesterday) base = streakData.rescuable;
+    else if (streakData.streakCreditedForDate === addDays(today, -2) && streakData.streak >= 2) {
+      base = { streak: streakData.streak, missedDate: yesterday };
+    }
+    if (!base || rescuedDays.includes(base.missedDate)) return null;
+    const used = rescuedDays.filter((d) => d > addDays(today, -RESCUE_WINDOW_DAYS)).length;
+    if (used >= RESCUE_LIMIT) return null;
+    const goal = settings.dailyGoalMinutes || 20;
+    const target = goal * RESCUE_MULTIPLIER;
+    const done = streakData.minutesDate === today ? streakData.minutesToday : 0;
+    if (done >= target) return null; // the rescue offer itself takes over
+    return { streak: base.streak, target, done, remaining: Math.max(1, Math.ceil(target - done)), left: RESCUE_LIMIT - used };
   })();
   function acceptRescue() {
     if (!rescueInfo) return;
@@ -2496,6 +2522,11 @@ function VocabApp() {
       border: 1.5px solid var(--line);
     }
     .vf-btn.secondary:active { box-shadow: 0 2px 0 var(--line); }
+    .vf-btn.add {
+      background: var(--ce9f5ee);
+      box-shadow: 0 4px 0 var(--cbfe2cd);
+      color: var(--green);
+    }
     .vf-btn.problem {
       background: var(--cfdf3df);
       box-shadow: 0 4px 0 var(--ce8cf9c);
@@ -3477,6 +3508,21 @@ function VocabApp() {
       color: var(--primary-dark);
       background: var(--primary-soft);
     }
+    .vf-rescue-hint {
+      background: linear-gradient(180deg, #fff1d6 0%, #ffe3b0 100%);
+      border: 1.5px solid #f0a53a;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 18px;
+      color: #6b4310;
+    }
+    .vf-rescue-hint-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; color: #a85d00; }
+    .vf-rescue-hint-text { font-size: 13px; line-height: 1.45; margin-top: 6px; }
+    .vf-rescue-hint-bar { height: 8px; border-radius: 999px; background: rgba(168,93,0,0.18); margin-top: 10px; overflow: hidden; }
+    .vf-rescue-hint-bar > div { height: 100%; border-radius: 999px; background: linear-gradient(180deg, #ffc15e 0%, #f08c00 100%); transition: width 0.4s; }
+    .vf-rescue-hint-foot { font-size: 12px; margin-top: 6px; font-weight: 600; color: #a85d00; }
+    .vf-root.vf-dark .vf-rescue-hint { background: #3a2a10; border-color: #b9771d; color: #f0d9b0; }
+    .vf-root.vf-dark .vf-rescue-hint-title, .vf-root.vf-dark .vf-rescue-hint-foot { color: #f3b55c; }
     .vf-reminder {
       background: var(--cfdf3df);
       border: 1.5px solid var(--amber);
@@ -3900,6 +3946,16 @@ function VocabApp() {
             </div>
           </div>
           <div className="vf-body">
+            {rescueHint && (
+              <div className="vf-rescue-hint">
+                <div className="vf-rescue-hint-title"><Flame size={16} /> Řadu {rescueHint.streak} dní můžeš ještě zachránit</div>
+                <div className="vf-rescue-hint-text">
+                  Včera jsi nesplnil denní cíl. Když dnes naučíš {RESCUE_MULTIPLIER}× víc ({rescueHint.target} min), dostaneš řadu zpět (zbývá ti {rescueHint.left}× za {RESCUE_WINDOW_DAYS} dní).
+                </div>
+                <div className="vf-rescue-hint-bar"><div style={{ width: `${Math.min(100, (rescueHint.done / rescueHint.target) * 100)}%` }} /></div>
+                <div className="vf-rescue-hint-foot">Dnes {Math.floor(rescueHint.done)} / {rescueHint.target} min · zbývá asi {rescueHint.remaining} min</div>
+              </div>
+            )}
             {shouldShowBackupReminder() && (
               <div className="vf-reminder">
                 <span>
@@ -3944,7 +4000,7 @@ function VocabApp() {
             </div>
 
             <div className="vf-secondary-row">
-              <button className="vf-btn secondary" style={{ marginBottom: 0 }} onClick={() => setScreen("add")}>
+              <button className="vf-btn add" style={{ marginBottom: 0 }} onClick={() => setScreen("add")}>
                 <Plus size={18} /> {isInvest ? "Přidat pojmy" : "Přidat slovíčka"}
               </button>
               {getProblemCards(curDirection).length > 0 && (
