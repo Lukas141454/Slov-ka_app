@@ -51,6 +51,7 @@ function Icon({ children, size = 18, color = "currentColor", className }) {
 }
 const Check = (p) => <Icon {...p}><polyline points="20 6 9 17 4 12" /></Icon>;
 const ChevronsDown = (p) => <Icon {...p}><polyline points="7 6 12 11 17 6" /><polyline points="7 13 12 18 17 13" /></Icon>;
+const Share2 = (p) => <Icon {...p}><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.6" y1="13.5" x2="15.4" y2="17.5" /><line x1="15.4" y1="6.5" x2="8.6" y2="10.5" /></Icon>;
 const X = (p) => <Icon {...p}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></Icon>;
 const RotateCcw = (p) => <Icon {...p}><polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></Icon>;
 const ArrowLeft = (p) => <Icon {...p}><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></Icon>;
@@ -78,7 +79,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.98 · 2026-12-22";
+const APP_VERSION = "v2.99 · 2026-12-24";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -224,6 +225,9 @@ const CHANGELOG = {
   ],
   "v2.98 · 2026-12-22": [
     "Opakování: tlačítka přeskočení levelu (Level 2–7) jsou vyšší a vyplní volné místo dole",
+  ],
+  "v2.99 · 2026-12-24": [
+    "Záloha: upozornění po 3 dnech („Poslední záloha před 3 dny“) a tlačítko Zálohovat, které otevře sdílení telefonu (Google Disk, e-mail, WhatsApp)",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -1869,7 +1873,7 @@ function VocabApp() {
     setTimeout(() => setQuickSavedMsg(""), 2500);
   }
 
-  async function exportCards() {
+  async function buildBackup() {
     const reviewLog = (await readAllReviewLog()).map(encodeReviewEntry);
     const payload = {
       app: "slovicka",
@@ -1886,19 +1890,54 @@ function VocabApp() {
       minutesLog,
       reviewLog,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const dateStr = todayStr();
+    return { text: JSON.stringify(payload, null, 2), name: `slovicka-zaloha-${dateStr}.json`, dateStr };
+  }
+
+  function markBackupDone(dateStr) {
+    setLastBackupAt(dateStr);
+    setReminderDismissed(true);
+    window.storage.set(BACKUP_KEY, dateStr).catch(() => {});
+  }
+
+  // Classic download into the phone's Downloads folder.
+  async function exportCards() {
+    const { text, name, dateStr } = await buildBackup();
+    const blob = new Blob([text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const dateStr = todayStr();
     a.href = url;
-    a.download = `slovicka-zaloha-${dateStr}.json`;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setLastBackupAt(dateStr);
-    setReminderDismissed(true);
-    window.storage.set(BACKUP_KEY, dateStr).catch(() => {});
+    markBackupDone(dateStr);
+  }
+
+  // One tap: opens the phone's share sheet (Google Drive, e-mail, WhatsApp, ...),
+  // so the backup file ends up outside the phone. Falls back to a plain download
+  // where sharing files isn't supported.
+  const [shareMsg, setShareMsg] = useState("");
+  async function shareBackup() {
+    setShareMsg("");
+    const { text, name, dateStr } = await buildBackup();
+    try {
+      let file = new File([text], name, { type: "application/json" });
+      if (!(navigator.canShare && navigator.canShare({ files: [file] }))) {
+        file = new File([text], name, { type: "text/plain" });
+      }
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "Záloha Učílky", text: "Záloha slovíček " + dateStr });
+        markBackupDone(dateStr);
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return; // closed the share sheet — nothing was saved
+    }
+    await exportCards();
+    setShareMsg("Sdílení tady není dostupné, záloha se stáhla do telefonu.");
+    setTimeout(() => setShareMsg(""), 5000);
   }
 
   const [reminderDismissed, setReminderDismissed] = useState(false);
@@ -1907,8 +1946,9 @@ function VocabApp() {
     if (reminderDismissed) return false;
     if (!lastBackupAt) return true;
     const daysSince = (new Date(todayStr()) - new Date(lastBackupAt)) / 86400000;
-    return daysSince >= 7;
+    return daysSince >= 3;
   }
+  const backupDaysAgo = lastBackupAt ? Math.round((new Date(todayStr()) - new Date(lastBackupAt)) / 86400000) : null;
 
   const [pendingImport, setPendingImport] = useState(null);
   const [importError, setImportError] = useState("");
@@ -4000,11 +4040,11 @@ function VocabApp() {
               <div className="vf-reminder">
                 <span>
                   {lastBackupAt
-                    ? `Poslední záloha: ${lastBackupAt}. Je čas na novou.`
+                    ? `Poslední záloha před ${backupDaysAgo} ${backupDaysAgo === 1 ? "dnem" : "dny"}.`
                     : "Ještě sis neudělal žádnou zálohu slovíček."}
                 </span>
                 <div className="vf-reminder-actions">
-                  <button className="vf-reminder-btn primary" onClick={exportCards}>Zálohovat teď</button>
+                  <button className="vf-reminder-btn primary" onClick={shareBackup}>Zálohovat</button>
                   <button className="vf-reminder-btn" onClick={() => setReminderDismissed(true)}>Později</button>
                 </div>
               </div>
@@ -4667,8 +4707,12 @@ function VocabApp() {
               Slovíčka, pokrok, balíčky i poznámky se ukládají jen v tomto telefonu. Doporučujeme
               si čas od času udělat zálohu, ať o nic nepřijdeš.
             </p>
+            <button className="vf-btn" onClick={shareBackup} disabled={!allCards || allCards.length === 0}>
+              <Share2 size={18} /> Zálohovat (Disk, e-mail…)
+            </button>
+            {shareMsg && <p style={{ fontSize: 12.5, color: "var(--c4a6580)", textAlign: "center", margin: "0 0 10px" }}>{shareMsg}</p>}
             <button className="vf-btn secondary" onClick={exportCards} disabled={!allCards || allCards.length === 0}>
-              <Download size={18} /> Stáhnout zálohu (export)
+              <Download size={18} /> Stáhnout zálohu do telefonu
             </button>
             <label className="vf-btn secondary" style={{ cursor: "pointer" }}>
               <Upload size={18} /> Obnovit ze zálohy (import)
