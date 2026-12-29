@@ -79,7 +79,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v2.99 · 2026-12-24";
+const APP_VERSION = "v3.00 · 2026-12-29";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -228,6 +228,9 @@ const CHANGELOG = {
   ],
   "v2.99 · 2026-12-24": [
     "Záloha: upozornění po 3 dnech („Poslední záloha před 3 dny“) a tlačítko Zálohovat, které otevře sdílení telefonu (Google Disk, e-mail, WhatsApp)",
+  ],
+  "v3.00 · 2026-12-29": [
+    "Seznam: pod tlačítkem Najít duplicity je zelené tlačítko Přidat slovíčka (je tam vždy, i když žádné duplicity nejsou)",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -4782,11 +4785,14 @@ function VocabApp() {
               const dupCount = enGroups.length + czGroups.length + phrasePairs.length;
               if (dupCount === 0) return null;
               return (
-                <button className="vf-btn problem" style={{ marginTop: 4, marginBottom: 16 }} onClick={() => setScreen("duplicates")}>
+                <button className="vf-btn problem" style={{ marginTop: 4, marginBottom: 8 }} onClick={() => setScreen("duplicates")}>
                   <AlertTriangle size={18} /> Najít duplicity ({dupCount})
                 </button>
               );
             })()}
+            <button className="vf-btn add" style={{ marginTop: 4, marginBottom: 16 }} onClick={() => setScreen("add")}>
+              <Plus size={18} /> {isInvest ? "Přidat pojmy" : "Přidat slovíčka"}
+            </button>
             {(() => {
               if (!cards || cards.length === 0) {
                 return <div className="vf-empty">{isInvest ? "Zatím žádné kartičky. Přidej první pojem." : "Zatím žádné kartičky. Přidej první slovíčka."}</div>;
