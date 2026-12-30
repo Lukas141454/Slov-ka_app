@@ -79,7 +79,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.00 · 2026-12-29";
+const APP_VERSION = "v3.01 · 2026-12-30";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -231,6 +231,9 @@ const CHANGELOG = {
   ],
   "v3.00 · 2026-12-29": [
     "Seznam: pod tlačítkem Najít duplicity je zelené tlačítko Přidat slovíčka (je tam vždy, i když žádné duplicity nejsou)",
+  ],
+  "v3.01 · 2026-12-30": [
+    "Přidat slovíčka: chytřejší návrh překladu (lepší výsledky u jednotlivých slov) + pod polem klikací další varianty, které si můžeš přidat k překladu",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -1814,26 +1817,98 @@ function VocabApp() {
   const [translateError, setTranslateError] = useState("");
   const quickEnRef = useRef(null);
 
+  const [translateAlts, setTranslateAlts] = useState([]);
+
+  // Preferred source: Google's public translate endpoint (much better for single
+  // words, and it also returns dictionary variants). Fallback: MyMemory with
+  // its junk results filtered out.
+  async function fetchTranslationGoogle(en) {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=cs&dt=t&dt=bd&q=${encodeURIComponent(en)}`
+    );
+    if (!res.ok) throw new Error("google " + res.status);
+    const data = await res.json();
+    const main = Array.isArray(data && data[0])
+      ? data[0].map((seg) => (seg && seg[0]) || "").join("").trim()
+      : "";
+    const alts = [];
+    if (Array.isArray(data && data[1])) {
+      data[1].forEach((entry) => {
+        if (entry && Array.isArray(entry[1])) entry[1].forEach((w) => { if (typeof w === "string") alts.push(w); });
+      });
+    }
+    return { main, alts };
+  }
+
+  async function fetchTranslationMyMemory(en) {
+    const res = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(en)}&langpair=en|cs`
+    );
+    const data = await res.json();
+    const enHasDigit = /\d/.test(en);
+    const ok = (t) =>
+      typeof t === "string" &&
+      t.trim() &&
+      t.trim().toLowerCase() !== en.toLowerCase() &&
+      (enHasDigit || !/\d/.test(t));
+    const matches = (Array.isArray(data && data.matches) ? data.matches : [])
+      .filter((m) => m && ok(m.translation))
+      .sort((x, y) => (parseFloat(y.match) || 0) - (parseFloat(x.match) || 0));
+    const direct = data && data.responseData && data.responseData.translatedText;
+    const list = [];
+    if (ok(direct)) list.push(direct.trim());
+    matches.forEach((m) => list.push(m.translation.trim()));
+    return { main: list[0] || "", alts: list.slice(1) };
+  }
+
   async function suggestTranslation() {
     const en = quickEn.trim();
     if (!en) return;
     setTranslateLoading(true);
     setTranslateError("");
+    setTranslateAlts([]);
+    let result = null;
     try {
-      const res = await fetch(
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(en)}&langpair=en|cs`
-      );
-      const data = await res.json();
-      const text = data && data.responseData && data.responseData.translatedText;
-      if (text && !/^\s*$/.test(text)) {
-        setQuickCz(text);
-      } else {
-        setTranslateError("Překlad se nepodařilo najít — zkus ho zadat ručně.");
-      }
+      result = await fetchTranslationGoogle(en);
     } catch (e) {
-      setTranslateError("Nepodařilo se připojit k překladači — zkontroluj internet.");
+      result = null;
+    }
+    if (!result || !result.main) {
+      try {
+        result = await fetchTranslationMyMemory(en);
+      } catch (e) {
+        result = null;
+        setTranslateError("Nepodařilo se připojit k překladači — zkontroluj internet.");
+      }
+    }
+    if (result && result.main) {
+      const single = !/\s/.test(en);
+      const fix = (t) => (single && en[0] === en[0].toLowerCase() ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+      const main = fix(result.main);
+      const seen = new Set([main.toLowerCase()]);
+      const alts = [];
+      result.alts.forEach((w) => {
+        const f = fix(String(w).trim());
+        if (f && !seen.has(f.toLowerCase())) { seen.add(f.toLowerCase()); alts.push(f); }
+      });
+      setQuickCz(main);
+      setTranslateAlts(alts.slice(0, 6));
+    } else if (!result) {
+      // error message already set above
+    } else {
+      setTranslateError("Překlad se nepodařilo najít — zkus ho zadat ručně.");
     }
     setTranslateLoading(false);
+  }
+
+  function addTranslationAlt(w) {
+    setQuickCz((prev) => {
+      const cur = prev.trim();
+      if (!cur) return w;
+      const parts = cur.split(",").map((x) => x.trim().toLowerCase());
+      if (parts.includes(w.toLowerCase())) return prev;
+      return cur + ", " + w;
+    });
   }
 
   const [duplicateWarning, setDuplicateWarning] = useState(null);
@@ -1872,6 +1947,7 @@ function VocabApp() {
     setQuickEn("");
     setQuickCz("");
     setTranslateError("");
+    setTranslateAlts([]);
     if (quickEnRef.current) quickEnRef.current.focus();
     setTimeout(() => setQuickSavedMsg(""), 2500);
   }
@@ -3746,6 +3822,11 @@ function VocabApp() {
       margin-bottom: 6px;
     }
     .vf-suggest-btn:disabled { opacity: 0.5; cursor: default; }
+    .vf-alts { margin: 10px 0 4px; }
+    .vf-alts-label { font-size: 11.5px; color: var(--c4a6580); margin-bottom: 6px; }
+    .vf-alts-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vf-alt-chip { border: 1.5px solid var(--line); background: var(--paper2); color: var(--primary-dark); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-family: inherit; cursor: pointer; }
+    .vf-alt-chip:active { transform: scale(0.97); }
     .vf-duplicate-warning {
       background: var(--cfdf3df);
       border: 1.5px solid var(--amber);
@@ -4948,6 +5029,16 @@ function VocabApp() {
                 onKeyDown={(e) => { if (e.key === "Enter" && !isInvest) saveQuickAdd(); }}
                 placeholder={isInvest ? "vysvětlení" : "česky"}
               />
+              {!isInvest && translateAlts.length > 0 && (
+                <div className="vf-alts">
+                  <div className="vf-alts-label">Další varianty — klepnutím přidáš:</div>
+                  <div className="vf-alts-row">
+                    {translateAlts.map((w) => (
+                      <button key={w} className="vf-alt-chip" onClick={() => addTranslationAlt(w)}>+ {w}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {duplicateWarning && (
                 <div className="vf-duplicate-warning">
                   <AlertTriangle size={14} /> {duplicateWarning}
