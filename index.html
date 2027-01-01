@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.05 · 2027-01-01";
+const APP_VERSION = "v3.06 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -252,6 +252,9 @@ const CHANGELOG = {
   "v3.05 · 2027-01-01": [
     "Věty ke slovům: v Seznamu nové tlačítko — vyexportuje slova z levelů 3–5 bez věty (pošleš Claudovi) a umí nahrát soubor s větami zpět",
     "Procvičovat věty: vidíš českou větu, řekneš ji anglicky, pak odkryješ správnou větu a appka ukáže, která slova jsi řekl (zeleně) a které ne (oranžově)",
+  ],
+  "v3.06 · 2027-01-01": [
+    "Věty: kontrola použitého slova umí fráze se závorkou nebo čárkou (např. „Get along (with)“, „duty, obligation“)",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -595,11 +598,20 @@ function speakEnglish(text) {
 // (also accepts simple inflections: -s, -ed, -ing, ...).
 function sentenceHasWord(sentence, word) {
   const text = String(sentence || "").toLowerCase().replace(/[^a-z0-9'\s-]/g, " ");
-  const tokens = String(word || "").toLowerCase().split(/[^a-z0-9']+/).filter((t) => t.length > 2);
-  if (tokens.length === 0) return text.includes(String(word || "").toLowerCase().trim());
-  return tokens.every((t) => {
-    const base = t.length > 4 ? t.slice(0, -1) : t;
-    return new RegExp("\\b" + base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\w{0,4}\\b").test(text);
+  // "duty, obligation" -> either one is enough; "(with)" style notes are ignored.
+  const alternatives = String(word || "")
+    .replace(/\([^)]*\)/g, " ")
+    .split(/[,;/]/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+  if (alternatives.length === 0) return false;
+  return alternatives.some((alt) => {
+    const tokens = alt.toLowerCase().split(/[^a-z0-9']+/).filter((t) => t.length > 2);
+    if (tokens.length === 0) return text.includes(alt.toLowerCase());
+    return tokens.every((t) => {
+      const base = t.length > 4 ? t.slice(0, -1) : t;
+      return new RegExp("\\b" + base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\w{0,4}\\b").test(text);
+    });
   });
 }
 
