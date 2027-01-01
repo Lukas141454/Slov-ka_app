@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.08 · 2027-01-01";
+const APP_VERSION = "v3.09 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -261,6 +261,9 @@ const CHANGELOG = {
   ],
   "v3.08 · 2027-01-01": [
     "Věty: cvičené slovo s překladem se ukáže až po odkrytí správné věty (předtím nenapovídá)",
+  ],
+  "v3.09 · 2027-01-01": [
+    "Věty: odstraněno tlačítko Říct větu (nefungovalo) — větu říkáš nahlas sám a pak odkryješ správnou",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -1608,51 +1611,6 @@ function VocabApp() {
     } else {
       setSentIndex(sentIndex + 1);
     }
-  }
-
-  function startSentenceListening() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const item = sentQueue[sentIndex];
-    if (!SR || !item) return;
-    if (sentListening) { stopSentenceListening(); return; }
-    setSentErr("");
-    setSentHeard("");
-    const rec = new SR();
-    sentRecRef.current = rec;
-    rec.lang = "en-US";
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.onstart = () => setSentListening(true);
-    rec.onend = () => setSentListening(false);
-    rec.onerror = (e) => {
-      setSentListening(false);
-      if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
-        setSentErr("Mikrofon není povolený — povol ho v nastavení prohlížeče/appky.");
-      } else if (e && e.error === "no-speech") {
-        setSentErr("Nic jsem neslyšel — zkus to znovu.");
-      } else if (e && e.error !== "aborted") {
-        setSentErr("Rozpoznání se nepovedlo — zkus to znovu.");
-      }
-    };
-    rec.onresult = (ev) => {
-      let text = "";
-      let isFinal = false;
-      for (let i = 0; i < ev.results.length; i++) {
-        text += ev.results[i][0].transcript + " ";
-        if (ev.results[i].isFinal) isFinal = true;
-      }
-      text = text.trim();
-      setSentHeard(text);
-      if (isFinal && text) {
-        const ok = sentenceHasWord(text, item.card.en);
-        setSentVerdicts((prev) => {
-          const next = prev.slice();
-          next[sentIndex] = ok ? "ok" : next[sentIndex] === "ok" ? "ok" : "miss";
-          return next;
-        });
-      }
-    };
-    try { rec.start(); } catch (e) { setSentListening(false); }
   }
 
   // File with the words that still have no sentence (for writing them elsewhere).
@@ -4524,7 +4482,7 @@ function VocabApp() {
                 {dueCount > 0 && <span className="vf-review-dial-count">{Math.min(dueCount, settings.reviewBatchSize || 20)}</span>}
               </button>
               <button className="vf-review-dial square" onClick={startSentences}>
-                <Mic size={28} />
+                <Volume2 size={28} />
                 <span className="vf-review-dial-label">Procvičovat věty</span>
                 {sentEligible.length > 0 && <span className="vf-review-dial-count">{Math.min(sentEligible.length, SENT_BATCH)}</span>}
               </button>
@@ -5280,7 +5238,7 @@ function VocabApp() {
             </button>
             {!isInvest && (
               <button className="vf-btn secondary" style={{ marginBottom: 16 }} onClick={() => { setSentPrepMsg(""); setScreen("sentprep"); }}>
-                <Mic size={18} /> Věty ke slovům{sentMissing.length > 0 ? ` (${sentMissing.length} bez věty)` : ""}
+                <Volume2 size={18} /> Věty ke slovům{sentMissing.length > 0 ? ` (${sentMissing.length} bez věty)` : ""}
               </button>
             )}
             {(() => {
@@ -6204,9 +6162,7 @@ function VocabApp() {
 
       {screen === "sentences" && (() => {
         const item = sentQueue[sentIndex];
-        const micOk = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
         if (sentFinished || !item) {
-          const okCount = sentVerdicts.filter((v) => v === "ok").length;
           return (
             <>
               <div className="vf-header vf-header-centered">
@@ -6217,9 +6173,7 @@ function VocabApp() {
               <div className="vf-body">
                 <div className="vf-sent-box" style={{ textAlign: "center" }}>
                   <div className="vf-sent-title">Hotovo!</div>
-                  <p style={{ margin: "8px 0 0" }}>
-                    Prošel jsi {sentQueue.length} vět, u {okCount} jsi použil správné slovo.
-                  </p>
+                  <p style={{ margin: "8px 0 0" }}>Prošel jsi {sentQueue.length} {sentQueue.length === 1 ? "větu" : sentQueue.length < 5 ? "věty" : "vět"}.</p>
                 </div>
                 <button className="vf-btn" onClick={startSentences}>
                   <RotateCcw size={18} /> Další sada vět
@@ -6230,15 +6184,7 @@ function VocabApp() {
           );
         }
         const { card, s: sent } = item;
-        const verdict = sentVerdicts[sentIndex];
         const isLast = sentIndex + 1 >= sentQueue.length;
-        const heardSet = new Set(sentTokens(sentHeard));
-        const heardArr = Array.from(heardSet);
-        const refParts = sent.en.split(/\s+/).map((w) => {
-          const norm = sentTokens(w)[0] || "";
-          const hit = !!norm && (heardSet.has(norm) || (norm.length > 4 && heardArr.some((h) => h.startsWith(norm.slice(0, -1)))));
-          return { w, hit };
-        });
         return (
           <>
             <div className="vf-header vf-header-centered">
@@ -6249,39 +6195,18 @@ function VocabApp() {
             <div className="vf-body">
               <div className="vf-progress">{sentIndex + 1} / {sentQueue.length}</div>
               <div className="vf-sent-box">
-                <div className="vf-sent-label">Řekni anglicky</div>
+                <div className="vf-sent-label">Řekni nahlas anglicky</div>
                 <div className="vf-sent-cz-big">{sent.cz}</div>
               </div>
 
-              <div className="vf-sent-box" style={{ textAlign: "center" }}>
-                {micOk ? (
-                  <button className={"vf-sent-mic" + (sentListening ? " on" : "")} onClick={startSentenceListening}>
-                    <Mic size={26} /> {sentListening ? "Poslouchám… klepni pro konec" : sentHeard ? "Říct znovu" : "Říct větu"}
-                  </button>
-                ) : (
-                  <p className="vf-sent-muted">Tenhle prohlížeč nepodporuje rozpoznávání řeči (zkus Chrome na Androidu).</p>
-                )}
-                {sentErr && <p className="vf-sent-err">{sentErr}</p>}
-                {sentHeard && (
-                  <div className="vf-sent-heard">
-                    <div className="vf-sent-label" style={{ textAlign: "left" }}>Telefon slyšel</div>
-                    <div className="vf-sent-en" style={{ textAlign: "left" }}>„{sentHeard}“</div>
-                  </div>
-                )}
-              </div>
-
               {!sentRevealed ? (
-                <button className="vf-btn secondary" onClick={() => { stopSentenceListening(); setSentRevealed(true); }}>
+                <button className="vf-btn" onClick={() => setSentRevealed(true)}>
                   <Eye size={18} /> Odkrýt správnou větu
                 </button>
               ) : (
                 <div className="vf-sent-box">
                   <div className="vf-sent-label">Správně</div>
-                  <div className="vf-sent-en">
-                    {refParts.map((x, i) => (
-                      <span key={i} className={sentHeard ? (x.hit ? "vf-sent-hit" : "vf-sent-miss") : ""}>{x.w}{" "}</span>
-                    ))}
-                  </div>
+                  <div className="vf-sent-en">{sent.en}</div>
                   <button className="vf-sent-link" onClick={() => speakEnglish(sent.en)}>
                     <Volume2 size={14} /> Poslechnout
                   </button>
@@ -6290,13 +6215,6 @@ function VocabApp() {
                     <span className="vf-sent-target-word">{card.en}</span>
                     <span className="vf-sent-target-cz">{card.cz}</span>
                   </div>
-                  {sentHeard && verdict === "ok" && (
-                    <div className="vf-sent-verdict ok"><Check size={16} /> Slovo „{card.en}“ jsi použil.</div>
-                  )}
-                  {sentHeard && verdict !== "ok" && (
-                    <div className="vf-sent-verdict miss"><AlertTriangle size={16} /> Slovo „{card.en}“ jsem ve tvé větě neslyšel.</div>
-                  )}
-                  {sentHeard && <p className="vf-sent-muted" style={{ marginTop: 8 }}>Zelená slova jsi řekl, oranžová jsi vynechal nebo řekl jinak.</p>}
                 </div>
               )}
 
