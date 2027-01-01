@@ -67,6 +67,7 @@ const Upload = (p) => <Icon {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2
 const ChevronDown = (p) => <Icon {...p}><polyline points="6 9 12 15 18 9" /></Icon>;
 const HelpCircle = (p) => <Icon {...p}><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></Icon>;
 const SettingsIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></Icon>;
+const Copy = (p) => <Icon {...p}><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></Icon>;
 const Mic = (p) => <Icon {...p}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v4" /></Icon>;
 const Lightbulb = (p) => <Icon {...p}><path d="M9 18h6" /><path d="M10 22h4" /><path d="M12 2a6 6 0 0 0-4 10.5c.6.6 1 1.6 1 2.5h6c0-.9.4-1.9 1-2.5A6 6 0 0 0 12 2Z" /></Icon>;
 const Quote = (p) => <Icon {...p}><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z" /><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" /></Icon>;
@@ -80,7 +81,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.03 · 2026-12-31";
+const APP_VERSION = "v3.04 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -241,6 +242,11 @@ const CHANGELOG = {
   ],
   "v3.03 · 2026-12-31": [
     "Přidat slovíčka: vedle mikrofonu je tlačítko ✕, které jedním klepnutím smaže vše (anglicky, česky i návrhy) a dá kurzor zpět do pole Anglicky",
+  ],
+  "v3.04 · 2027-01-01": [
+    "Domů: dvě tlačítka — Procvičovat slova (jako dřív) a nové Procvičovat věty",
+    "Věty: k slovu z levelů 3–5 se ukáže ukázková věta s překladem, ty řekneš vlastní větu do mikrofonu, appka ji přepíše a zkontroluje, že jsi slovo použil; čas se počítá do denního cíle a řady",
+    "Nastavení: rozsah levelů pro věty (od–do) jde změnit",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -579,6 +585,39 @@ function speakText(text, lang) {
 function speakEnglish(text) {
   speakText(text, "en-US");
 }
+// ---- Sentence practice helpers ----
+// Loose check that a spoken/typed sentence contains the practised word
+// (also accepts simple inflections: -s, -ed, -ing, ...).
+function sentenceHasWord(sentence, word) {
+  const text = String(sentence || "").toLowerCase().replace(/[^a-z0-9'\s-]/g, " ");
+  const tokens = String(word || "").toLowerCase().split(/[^a-z0-9']+/).filter((t) => t.length > 2);
+  if (tokens.length === 0) return text.includes(String(word || "").toLowerCase().trim());
+  return tokens.every((t) => {
+    const base = t.length > 4 ? t.slice(0, -1) : t;
+    return new RegExp("\\b" + base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\w{0,4}\\b").test(text);
+  });
+}
+
+// Real example sentence (with Czech translation) from Tatoeba's public API.
+async function fetchTatoebaExample(word) {
+  const res = await fetch(
+    `https://tatoeba.org/en/api_v0/search?from=eng&to=ces&orphans=no&unapproved=no&query=${encodeURIComponent(word)}`
+  );
+  if (!res.ok) throw new Error("tatoeba " + res.status);
+  const data = await res.json();
+  const results = Array.isArray(data && data.results) ? data.results : [];
+  const usable = results
+    .map((r) => {
+      const flat = (Array.isArray(r.translations) ? r.translations : []).flat(Infinity);
+      const cz = flat.find((t) => t && t.lang === "ces" && t.text);
+      return { en: String(r.text || "").trim(), cz: cz ? String(cz.text).trim() : "" };
+    })
+    .filter((x) => x.en && sentenceHasWord(x.en, word) && x.en.split(/\s+/).length >= 3 && x.en.split(/\s+/).length <= 14);
+  if (usable.length === 0) return null;
+  const pool = usable.slice(0, 6);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
 function speakCzech(text) {
   speakText(text, "cs-CZ");
 }
@@ -1094,7 +1133,7 @@ function VocabApp() {
 
   useEffect(() => {
     const TICK_SECONDS = 20; // granularity of time tracking during active review
-    const reviewScreens = ["review", "problemReview"];
+    const reviewScreens = ["review", "problemReview", "sentences"];
     const goalMinutes = settings.dailyGoalMinutes || 20;
     const interval = setInterval(() => {
       if (!loaded) return; // avoid a race with the initial async load of streak data
@@ -1158,7 +1197,7 @@ function VocabApp() {
           // Safe to silently reload almost anywhere — the only screens where
           // a surprise reload would actually cost the person something they
           // typed or a card they're mid-way through are live review sessions.
-          const disruptiveScreens = ["review", "problemReview"];
+          const disruptiveScreens = ["review", "problemReview", "sentences"];
           if (!disruptiveScreens.includes(screenRef.current)) {
             window.location.reload();
           } else {
@@ -1493,6 +1532,147 @@ function VocabApp() {
     setLastAction(null);
     setScreen("review");
   }
+
+  // ---------- Sentence practice ("Procvičovat věty") ----------
+  const SENT_BATCH = 10;
+  const sentFrom = Math.max(1, Math.min(8, parseInt(settings.sentenceFrom, 10) || 3));
+  const sentTo = Math.max(sentFrom, Math.min(8, parseInt(settings.sentenceTo, 10) || 5));
+  const sentEligible = isInvest
+    ? []
+    : (cards || []).filter((c) => {
+        const lv = getProgress(c, "en-cz").level;
+        return lv !== null && lv !== undefined && lv >= sentFrom - 1 && lv <= sentTo - 1;
+      });
+  const [sentQueue, setSentQueue] = useState([]);
+  const [sentIndex, setSentIndex] = useState(0);
+  const [sentFinished, setSentFinished] = useState(false);
+  const [sentExample, setSentExample] = useState({ status: "idle", en: "", cz: "" });
+  const [sentHeard, setSentHeard] = useState("");
+  const [sentListening, setSentListening] = useState(false);
+  const [sentVerdicts, setSentVerdicts] = useState([]);
+  const [sentErr, setSentErr] = useState("");
+  const [sentCopied, setSentCopied] = useState(false);
+  const sentRecRef = useRef(null);
+  const sentExampleCache = useRef({});
+
+  function stopSentenceListening() {
+    if (sentRecRef.current) {
+      try { sentRecRef.current.abort(); } catch (e) {}
+      sentRecRef.current = null;
+    }
+    setSentListening(false);
+  }
+
+  function startSentences() {
+    const picked = shuffle(sentEligible).slice(0, SENT_BATCH);
+    if (picked.length === 0) return;
+    stopSentenceListening();
+    setSentQueue(picked);
+    setSentIndex(0);
+    setSentFinished(false);
+    setSentHeard("");
+    setSentVerdicts([]);
+    setSentErr("");
+    setSentCopied(false);
+    setSentExample({ status: "idle", en: "", cz: "" });
+    setScreen("sentences");
+  }
+
+  function nextSentence() {
+    stopSentenceListening();
+    setSentHeard("");
+    setSentErr("");
+    setSentCopied(false);
+    if (sentIndex + 1 >= sentQueue.length) {
+      setSentFinished(true);
+    } else {
+      setSentIndex(sentIndex + 1);
+    }
+  }
+
+  function startSentenceListening() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const card = sentQueue[sentIndex];
+    if (!SR || !card) return;
+    if (sentListening) { stopSentenceListening(); return; }
+    setSentErr("");
+    setSentHeard("");
+    setSentCopied(false);
+    const rec = new SR();
+    sentRecRef.current = rec;
+    rec.lang = "en-US";
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.onstart = () => setSentListening(true);
+    rec.onend = () => setSentListening(false);
+    rec.onerror = (e) => {
+      setSentListening(false);
+      if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
+        setSentErr("Mikrofon není povolený — povol ho v nastavení prohlížeče/appky.");
+      } else if (e && e.error === "no-speech") {
+        setSentErr("Nic jsem neslyšel — zkus to znovu.");
+      } else if (e && e.error !== "aborted") {
+        setSentErr("Rozpoznání se nepovedlo — zkus to znovu.");
+      }
+    };
+    rec.onresult = (ev) => {
+      let text = "";
+      let isFinal = false;
+      for (let i = 0; i < ev.results.length; i++) {
+        text += ev.results[i][0].transcript + " ";
+        if (ev.results[i].isFinal) isFinal = true;
+      }
+      text = text.trim();
+      setSentHeard(text);
+      if (isFinal && text) {
+        const ok = sentenceHasWord(text, card.en);
+        setSentVerdicts((prev) => {
+          const next = prev.slice();
+          next[sentIndex] = ok ? "ok" : next[sentIndex] === "ok" ? "ok" : "miss";
+          return next;
+        });
+      }
+    };
+    try { rec.start(); } catch (e) { setSentListening(false); }
+  }
+
+  function copySentenceForCheck(card) {
+    const msg = `Oprav mi prosím tuhle větu se slovem „${card.en}“ a vysvětli chyby: "${sentHeard}"`;
+    const done = () => { setSentCopied(true); setTimeout(() => setSentCopied(false), 2500); };
+    try {
+      navigator.clipboard.writeText(msg).then(done).catch(() => {});
+    } catch (e) {}
+  }
+
+  // Load an example sentence whenever the current word changes.
+  useEffect(() => {
+    if (screen !== "sentences" || sentFinished) return;
+    const card = sentQueue[sentIndex];
+    if (!card) return;
+    const key = card.en.toLowerCase();
+    const cached = sentExampleCache.current[key];
+    if (cached !== undefined) {
+      setSentExample(cached ? { status: "ok", ...cached } : { status: "none", en: "", cz: "" });
+      return;
+    }
+    let cancelled = false;
+    setSentExample({ status: "loading", en: "", cz: "" });
+    fetchTatoebaExample(card.en)
+      .then((ex) => {
+        sentExampleCache.current[key] = ex || null;
+        if (!cancelled) setSentExample(ex ? { status: "ok", ...ex } : { status: "none", en: "", cz: "" });
+      })
+      .catch(() => {
+        if (!cancelled) setSentExample({ status: "error", en: "", cz: "" });
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, sentIndex, sentQueue, sentFinished]);
+
+  useEffect(() => {
+    if (screen !== "sentences") stopSentenceListening();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
 
   function logLevel5IfNeeded(card, newLevel) {
     if (deckOf(card) !== "en") return false; // "learned word" stats are English only
@@ -3885,6 +4065,26 @@ function VocabApp() {
       margin-bottom: 6px;
     }
     .vf-suggest-btn:disabled { opacity: 0.5; cursor: default; }
+    .vf-dial-row { display: flex; gap: 14px; justify-content: center; margin: 24px 0; }
+    .vf-review-dial.square { flex: 1; width: auto; max-width: 184px; height: 168px; border-radius: 30px; padding: 0 8px; text-align: center; }
+    .vf-review-dial.square .vf-review-dial-label { font-size: 15px; line-height: 1.2; }
+    .vf-sent-box { background: var(--paper2); border: 1.5px solid var(--line); border-radius: 18px; padding: 14px 16px; margin-bottom: 12px; }
+    .vf-sent-word { text-align: center; }
+    .vf-sent-word-main { display: flex; align-items: center; justify-content: center; gap: 10px; }
+    .vf-sent-cz { font-size: 17px; color: var(--ink-soft); margin-top: 4px; }
+    .vf-sent-label { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 6px; }
+    .vf-sent-title { font-family: 'Caveat', cursive; font-size: 30px; color: var(--primary-dark); }
+    .vf-sent-en { font-size: 17px; line-height: 1.4; color: var(--ink); }
+    .vf-sent-muted { font-size: 13.5px; line-height: 1.4; color: var(--ink-soft); margin-top: 4px; }
+    .vf-sent-err { font-size: 12.5px; color: var(--cb23a2e); margin: 10px 0 0; }
+    .vf-sent-heard { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--line); }
+    .vf-sent-link { display: inline-flex; align-items: center; gap: 6px; background: none; border: none; padding: 6px 0 0; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--primary-dark); cursor: pointer; }
+    .vf-sent-mic { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; border: none; border-radius: 16px; padding: 16px; font-family: inherit; font-size: 16px; font-weight: 700; color: #fff; cursor: pointer; background: var(--primary); box-shadow: 0 4px 0 var(--primary-dark); }
+    .vf-sent-mic:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--primary-dark); }
+    .vf-sent-mic.on { animation: vfMicPulse 1s ease-in-out infinite; }
+    .vf-sent-verdict { display: flex; align-items: flex-start; gap: 8px; text-align: left; font-size: 13.5px; line-height: 1.4; margin-top: 12px; padding: 10px 12px; border-radius: 12px; }
+    .vf-sent-verdict.ok { background: var(--ce9f5ee); color: var(--green); }
+    .vf-sent-verdict.miss { background: var(--paper); color: var(--amber); border: 1px dashed var(--line); }
     .vf-en-row { display: flex; gap: 8px; align-items: flex-start; }
     .vf-mic-btn { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--paper2); color: var(--primary-dark); display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .vf-mic-btn.clear:disabled { opacity: 0.4; cursor: default; }
@@ -4119,7 +4319,7 @@ function VocabApp() {
         </div>
       )}
 
-      {newBadge && !["review", "problemReview"].includes(screen) && !showChangelog && !(rescueInfo && !rescueDismissed) && (
+      {newBadge && !["review", "problemReview", "sentences"].includes(screen) && !showChangelog && !(rescueInfo && !rescueDismissed) && (
         <div className="vf-modal-backdrop">
           <div className="vf-modal-card" style={{ textAlign: "center" }}>
             <div className="vf-badge-pop">🏅</div>
@@ -4224,6 +4424,7 @@ function VocabApp() {
               </span>
             </button>
 
+            {isInvest ? (
             <div className="vf-review-dial-wrap">
               <button className="vf-review-dial" disabled={dueCount === 0} onClick={startReview}>
                 <RotateCcw size={30} />
@@ -4231,6 +4432,20 @@ function VocabApp() {
                 {dueCount > 0 && <span className="vf-review-dial-count">{Math.min(dueCount, settings.reviewBatchSize || 20)}</span>}
               </button>
             </div>
+            ) : (
+            <div className="vf-dial-row">
+              <button className="vf-review-dial square" disabled={dueCount === 0} onClick={startReview}>
+                <RotateCcw size={28} />
+                <span className="vf-review-dial-label">Procvičovat slova</span>
+                {dueCount > 0 && <span className="vf-review-dial-count">{Math.min(dueCount, settings.reviewBatchSize || 20)}</span>}
+              </button>
+              <button className="vf-review-dial square" disabled={sentEligible.length === 0} onClick={startSentences}>
+                <Mic size={28} />
+                <span className="vf-review-dial-label">Procvičovat věty</span>
+                {sentEligible.length > 0 && <span className="vf-review-dial-count">{Math.min(sentEligible.length, SENT_BATCH)}</span>}
+              </button>
+            </div>
+            )}
 
             <div className="vf-secondary-row">
               <button className="vf-btn add" style={{ marginBottom: 0 }} onClick={() => setScreen("add")}>
@@ -4615,6 +4830,42 @@ function VocabApp() {
                   }}
                 />
                 <span className="vf-settings-unit">slovíček</span>
+              </div>
+            </div>
+
+            <div className="vf-help-section">
+              <h3>Procvičování vět</h3>
+              <p>
+                Které slovíčka se nabízejí v režimu „Procvičovat věty“ — podle levelu ve směru
+                anglicky → česky. Výchozí je Level 3 až 5.
+              </p>
+              <div className="vf-settings-row">
+                <span className="vf-settings-unit">od levelu</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="8"
+                  className="vf-review-edit-input"
+                  style={{ marginBottom: 0 }}
+                  value={sentFrom}
+                  onChange={(e) => {
+                    const v = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 1));
+                    saveSettings({ ...settings, sentenceFrom: v, sentenceTo: Math.max(v, sentTo) });
+                  }}
+                />
+                <span className="vf-settings-unit">do</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="8"
+                  className="vf-review-edit-input"
+                  style={{ marginBottom: 0 }}
+                  value={sentTo}
+                  onChange={(e) => {
+                    const v = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 1));
+                    saveSettings({ ...settings, sentenceTo: v, sentenceFrom: Math.min(v, sentFrom) });
+                  }}
+                />
               </div>
             </div>
 
@@ -5824,6 +6075,110 @@ function VocabApp() {
           </div>
         </>
       )}
+
+      {screen === "sentences" && (() => {
+        const card = sentQueue[sentIndex];
+        const micOk = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+        if (sentFinished || !card) {
+          const okCount = sentVerdicts.filter((v) => v === "ok").length;
+          return (
+            <>
+              <div className="vf-header vf-header-centered">
+                <button className="vf-icon-btn" onClick={() => setScreen("home")}><ArrowLeft size={20} color="var(--c1e3a5f)" /></button>
+                <div className="vf-title" style={{ fontSize: 26 }}>Věty</div>
+                <div style={{ width: 20 }} />
+              </div>
+              <div className="vf-body">
+                <div className="vf-sent-box" style={{ textAlign: "center" }}>
+                  <div className="vf-sent-title">Hotovo!</div>
+                  <p style={{ margin: "8px 0 0" }}>
+                    Prošel jsi {sentQueue.length} slov, u {okCount} jsi řekl větu se správným slovem.
+                  </p>
+                </div>
+                <button className="vf-btn" disabled={sentEligible.length === 0} onClick={startSentences}>
+                  <RotateCcw size={18} /> Další sada vět
+                </button>
+                <button className="vf-btn secondary" onClick={() => setScreen("home")}>Zpět na start</button>
+              </div>
+            </>
+          );
+        }
+        const verdict = sentVerdicts[sentIndex];
+        const isLast = sentIndex + 1 >= sentQueue.length;
+        return (
+          <>
+            <div className="vf-header vf-header-centered">
+              <button className="vf-icon-btn" onClick={() => setScreen("home")}><ArrowLeft size={20} color="var(--c1e3a5f)" /></button>
+              <div className="vf-title" style={{ fontSize: 26 }}>Věty</div>
+              <div style={{ width: 20 }} />
+            </div>
+            <div className="vf-body">
+              <div className="vf-progress">{sentIndex + 1} / {sentQueue.length}</div>
+              <div className="vf-sent-box vf-sent-word">
+                <div className="vf-sent-word-main">
+                  <span className="vf-word" style={{ fontSize: 30, fontWeight: 700 }}>{card.en}</span>
+                  <button className="vf-speak-btn" style={{ position: "static" }} onClick={() => speakEnglish(card.en)} title="Přehrát výslovnost">
+                    <Volume2 size={24} />
+                  </button>
+                </div>
+                <div className="vf-sent-cz">{card.cz}</div>
+              </div>
+
+              <div className="vf-sent-box">
+                <div className="vf-sent-label">Ukázková věta</div>
+                {sentExample.status === "loading" && <div className="vf-sent-muted">Hledám větu…</div>}
+                {sentExample.status === "ok" && (
+                  <>
+                    <div className="vf-sent-en">{sentExample.en}</div>
+                    {sentExample.cz && <div className="vf-sent-muted">{sentExample.cz}</div>}
+                    <button className="vf-sent-link" onClick={() => speakEnglish(sentExample.en)}>
+                      <Volume2 size={14} /> Poslechnout
+                    </button>
+                  </>
+                )}
+                {sentExample.status === "none" && <div className="vf-sent-muted">Ukázková věta se nenašla — vymysli vlastní.</div>}
+                {sentExample.status === "error" && <div className="vf-sent-muted">Ukázku se nepodařilo načíst (jsi online?) — vymysli vlastní větu.</div>}
+              </div>
+
+              <div className="vf-sent-box" style={{ textAlign: "center" }}>
+                <div className="vf-sent-label" style={{ textAlign: "left" }}>Tvoje věta</div>
+                <p className="vf-sent-muted" style={{ margin: "0 0 12px" }}>
+                  Vymysli větu se slovem „{card.en}“ a řekni ji nahlas (nebo zopakuj ukázkovou).
+                </p>
+                {micOk ? (
+                  <button className={"vf-sent-mic" + (sentListening ? " on" : "")} onClick={startSentenceListening}>
+                    <Mic size={26} /> {sentListening ? "Poslouchám… klepni pro konec" : "Říct větu"}
+                  </button>
+                ) : (
+                  <p className="vf-sent-muted">Tenhle prohlížeč nepodporuje rozpoznávání řeči (zkus Chrome na Androidu).</p>
+                )}
+                {sentErr && <p className="vf-sent-err">{sentErr}</p>}
+                {sentHeard && (
+                  <div className="vf-sent-heard">
+                    <div className="vf-sent-label" style={{ textAlign: "left" }}>Telefon slyšel</div>
+                    <div className="vf-sent-en" style={{ textAlign: "left" }}>„{sentHeard}“</div>
+                  </div>
+                )}
+                {!sentListening && verdict === "ok" && sentHeard && (
+                  <div className="vf-sent-verdict ok"><Check size={16} /> Slovo „{card.en}“ jsi ve větě použil.</div>
+                )}
+                {!sentListening && verdict === "miss" && sentHeard && (
+                  <div className="vf-sent-verdict miss"><AlertTriangle size={16} /> Slovo „{card.en}“ jsem ve větě neslyšel. Zkus to znovu — nebo ho telefon přepsal jinak (špatná výslovnost?).</div>
+                )}
+                {!sentListening && sentHeard && (
+                  <button className="vf-sent-link" style={{ marginTop: 10 }} onClick={() => copySentenceForCheck(card)}>
+                    <Copy size={14} /> {sentCopied ? "Zkopírováno — vlož do chatu s Claudem" : "Zkopírovat pro kontrolu gramatiky"}
+                  </button>
+                )}
+              </div>
+
+              <button className="vf-btn" onClick={nextSentence}>
+                {isLast ? "Dokončit" : "Další slovo"} <ArrowRight size={18} />
+              </button>
+            </div>
+          </>
+        );
+      })()}
 
       {(screen === "home" || screen === "list" || screen === "stats" || screen === "packs" || screen === "backup") && (
         <div className="vf-bottom-nav">
