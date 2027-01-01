@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.11 · 2027-01-01";
+const APP_VERSION = "v3.12 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -270,6 +270,9 @@ const CHANGELOG = {
   ],
   "v3.11 · 2027-01-01": [
     "Věty: tlačítko Vrátit předchozí odpověď (i po poslední větě sady) — zruší omylem odkliknuté Uměl/Neuměl a vrátí tě k té větě",
+  ],
+  "v3.12 · 2027-01-01": [
+    "Věty: po odkrytí správné věty se rovnou přehraje její výslovnost (tlačítkem Poslechnout ji pustíš znovu)",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -6276,7 +6279,7 @@ function VocabApp() {
               </div>
 
               {!sentRevealed ? (
-                <button className="vf-btn" onClick={() => setSentRevealed(true)}>
+                <button className="vf-btn" onClick={() => { setSentRevealed(true); speakEnglish(sent.en); }}>
                   <Eye size={18} /> Odkrýt správnou větu
                 </button>
               ) : (
