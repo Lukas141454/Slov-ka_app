@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.10 · 2027-01-01";
+const APP_VERSION = "v3.11 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -267,6 +267,9 @@ const CHANGELOG = {
   ],
   "v3.10 · 2027-01-01": [
     "Věty: po odkrytí správné věty klikneš Uměl / Neuměl; slova, která jsi neuměl, se vrací v dalších sadách dřív (nejvýš 4 na sadu), ostatní se střídají od těch, co jsi dělal nejdéle",
+  ],
+  "v3.11 · 2027-01-01": [
+    "Věty: tlačítko Vrátit předchozí odpověď (i po poslední větě sady) — zruší omylem odkliknuté Uměl/Neuměl a vrátí tě k té větě",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -1569,6 +1572,7 @@ function VocabApp() {
   const [sentHeard, setSentHeard] = useState("");
   const [sentListening, setSentListening] = useState(false);
   const [sentVerdicts, setSentVerdicts] = useState([]);
+  const [sentUndo, setSentUndo] = useState([]); // snapshots of cards before each rating
   const [sentErr, setSentErr] = useState("");
   const [sentPrepMsg, setSentPrepMsg] = useState("");
   const sentRecRef = useRef(null);
@@ -1608,6 +1612,7 @@ function VocabApp() {
       s: card.sentences[Math.floor(Math.random() * card.sentences.length)],
     }));
     resetSentenceItem();
+    setSentUndo([]);
     setSentQueue(picked);
     setSentIndex(0);
     setSentFinished(false);
@@ -1620,6 +1625,8 @@ function VocabApp() {
     const doneItem = sentQueue[sentIndex];
     if (doneItem) {
       const stamp = new Date().toISOString();
+      const before = (cards || []).find((c) => c.id === doneItem.card.id) || doneItem.card;
+      setSentUndo((prev) => [...prev, { id: before.id, index: sentIndex, sentLast: before.sentLast, sentMiss: before.sentMiss }]);
       saveCards(
         (cards || []).map((c) => {
           if (c.id !== doneItem.card.id) return c;
@@ -1639,6 +1646,33 @@ function VocabApp() {
     } else {
       setSentIndex(sentIndex + 1);
     }
+  }
+
+  // Take back the last rating: restores the card and returns to that sentence.
+  function undoSentenceRating() {
+    if (sentUndo.length === 0) return;
+    const snap = sentUndo[sentUndo.length - 1];
+    saveCards(
+      (cards || []).map((c) => {
+        if (c.id !== snap.id) return c;
+        const { sentLast, sentMiss, ...rest } = c;
+        return {
+          ...rest,
+          ...(snap.sentLast ? { sentLast: snap.sentLast } : {}),
+          ...(snap.sentMiss ? { sentMiss: true } : {}),
+        };
+      })
+    );
+    setSentUndo((prev) => prev.slice(0, -1));
+    setSentVerdicts((prev) => {
+      const next = prev.slice();
+      next[snap.index] = undefined;
+      return next;
+    });
+    resetSentenceItem();
+    setSentFinished(false);
+    setSentIndex(snap.index);
+    setSentRevealed(true);
   }
 
   // File with the words that still have no sentence (for writing them elsewhere).
@@ -6211,6 +6245,11 @@ function VocabApp() {
                 <button className="vf-btn" onClick={startSentences}>
                   <RotateCcw size={18} /> Další sada vět
                 </button>
+                {sentUndo.length > 0 && (
+                  <button className="vf-btn secondary" onClick={undoSentenceRating}>
+                    <ArrowLeft size={18} /> Vrátit poslední odpověď
+                  </button>
+                )}
                 <button className="vf-btn secondary" onClick={() => setScreen("home")}>Zpět na start</button>
               </div>
             </>
@@ -6226,6 +6265,11 @@ function VocabApp() {
             </div>
             <div className="vf-body">
               <div className="vf-progress">{sentIndex + 1} / {sentQueue.length}</div>
+              {sentUndo.length > 0 && (
+                <button className="vf-sent-link" style={{ margin: "-4px auto 10px", display: "flex" }} onClick={undoSentenceRating}>
+                  <ArrowLeft size={14} /> Vrátit předchozí odpověď
+                </button>
+              )}
               <div className="vf-sent-box">
                 <div className="vf-sent-label">Řekni nahlas anglicky</div>
                 <div className="vf-sent-cz-big">{sent.cz}</div>
