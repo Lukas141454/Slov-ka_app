@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.06 · 2027-01-01";
+const APP_VERSION = "v3.07 · 2027-01-01";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -255,6 +255,9 @@ const CHANGELOG = {
   ],
   "v3.06 · 2027-01-01": [
     "Věty: kontrola použitého slova umí fráze se závorkou nebo čárkou (např. „Get along (with)“, „duty, obligation“)",
+  ],
+  "v3.07 · 2027-01-01": [
+    "Věty: pod českou větou je vždy vidět cvičené slovo s překladem z tvého seznamu",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -4156,6 +4159,10 @@ function VocabApp() {
     .vf-sent-verdict.ok { background: var(--ce9f5ee); color: var(--green); }
     .vf-sent-verdict.miss { background: var(--paper); color: var(--amber); border: 1px dashed var(--line); }
     .vf-sent-cz-big { font-size: 21px; line-height: 1.35; font-weight: 600; color: var(--ink); margin: 2px 0 6px; }
+    .vf-sent-target { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+    .vf-sent-target-label { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); width: 100%; }
+    .vf-sent-target-word { font-size: 20px; font-weight: 700; color: var(--primary-dark); }
+    .vf-sent-target-cz { font-size: 15px; color: var(--ink-soft); }
     .vf-sent-steps { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
     .vf-sent-hit { color: var(--green); font-weight: 600; }
     .vf-sent-miss { color: var(--amber); font-weight: 600; text-decoration: underline dotted; }
@@ -6241,15 +6248,11 @@ function VocabApp() {
               <div className="vf-sent-box">
                 <div className="vf-sent-label">Řekni anglicky</div>
                 <div className="vf-sent-cz-big">{sent.cz}</div>
-                {sentHint ? (
-                  <div className="vf-sent-muted">Použij: <b>{card.en}</b> ({card.cz})</div>
-                ) : (
-                  !sentRevealed && (
-                    <button className="vf-sent-link" onClick={() => setSentHint(true)}>
-                      <Lightbulb size={14} /> Nápověda — které slovo použít
-                    </button>
-                  )
-                )}
+                <div className="vf-sent-target">
+                  <span className="vf-sent-target-label">Procvičuješ</span>
+                  <span className="vf-sent-target-word">{card.en}</span>
+                  <span className="vf-sent-target-cz">{card.cz}</span>
+                </div>
               </div>
 
               <div className="vf-sent-box" style={{ textAlign: "center" }}>
