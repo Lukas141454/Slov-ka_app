@@ -82,7 +82,7 @@ const Flame = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-
 const ImageIcon = (p) => <Icon {...p}><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></Icon>;
 
 const INTERVALS = [1, 2, 4, 7, 14, 30, 60, 120];
-const APP_VERSION = "v3.12 · 2027-01-01";
+const APP_VERSION = "v3.13 · 2027-01-02";
 // Milestones for the "naučená slovíčka" badge wall — thresholds on how many
 // words have reached Level 5 (level5Log.length), each with a short Czech
 // name so the badge reads as an achievement, not just a number.
@@ -273,6 +273,9 @@ const CHANGELOG = {
   ],
   "v3.12 · 2027-01-01": [
     "Věty: po odkrytí správné věty se rovnou přehraje její výslovnost (tlačítkem Poslechnout ji pustíš znovu)",
+  ],
+  "v3.13 · 2027-01-02": [
+    "Věty: po odkrytí jde klepnout na libovolné slovo v anglické větě — otevře se Přidat slovíčka s předvyplněným slovem a návrhem překladu; po uložení (nebo šipkou zpět) se vrátíš k větě",
   ],
 };
 const STORAGE_KEY = "vocab-cards";
@@ -1576,6 +1579,34 @@ function VocabApp() {
   const [sentListening, setSentListening] = useState(false);
   const [sentVerdicts, setSentVerdicts] = useState([]);
   const [sentUndo, setSentUndo] = useState([]); // snapshots of cards before each rating
+  const [sentReturn, setSentReturn] = useState(false); // adding a word from a sentence -> come back after
+  const [sentAddedMsg, setSentAddedMsg] = useState("");
+
+  // Tap a word in the revealed sentence -> add-word screen with a suggested translation.
+  function addWordFromSentence(raw) {
+    const w = String(raw).replace(/^[^A-Za-z0-9']+|[^A-Za-z0-9']+$/g, "");
+    if (!w) return;
+    const word = w === "I" ? w : w.toLowerCase();
+    setSentReturn(true);
+    setSentAddedMsg("");
+    setQuickEn(word);
+    setQuickCz("");
+    setTranslateAlts([]);
+    setTranslateError("");
+    setDuplicateWarning(null);
+    setScreen("add");
+    suggestTranslation(word);
+  }
+
+  function leaveAddToSentences() {
+    setSentReturn(false);
+    setQuickEn("");
+    setQuickCz("");
+    setTranslateAlts([]);
+    setTranslateError("");
+    setDuplicateWarning(null);
+    setScreen("sentences");
+  }
   const [sentErr, setSentErr] = useState("");
   const [sentPrepMsg, setSentPrepMsg] = useState("");
   const sentRecRef = useRef(null);
@@ -2284,6 +2315,17 @@ function VocabApp() {
       },
     };
     saveCards([...(cards || []), newCard]);
+    if (sentReturn) {
+      setSentReturn(false);
+      setQuickEn("");
+      setQuickCz("");
+      setTranslateError("");
+      setTranslateAlts([]);
+      setSentAddedMsg(`Přidáno: ${en} — ${cz}`);
+      setTimeout(() => setSentAddedMsg(""), 3000);
+      setScreen("sentences");
+      return;
+    }
     setQuickSavedMsg(`Přidáno: ${en} — ${cz}`);
     setQuickEn("");
     setQuickCz("");
@@ -4191,6 +4233,8 @@ function VocabApp() {
     .vf-sent-target-label { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); width: 100%; }
     .vf-sent-target-word { font-size: 20px; font-weight: 700; color: var(--primary-dark); }
     .vf-sent-target-cz { font-size: 15px; color: var(--ink-soft); }
+    .vf-sent-word-btn { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; border-bottom: 1px dotted var(--ink-soft); }
+    .vf-sent-word-btn:active { color: var(--primary-dark); }
     .vf-sent-rate { display: flex; gap: 10px; }
     .vf-sent-rate .vf-btn { flex: 1; margin-bottom: 0; }
     .vf-sent-steps { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
@@ -5427,7 +5471,7 @@ function VocabApp() {
       {screen === "add" && (
         <>
           <div className="vf-header vf-header-centered">
-            <button className="vf-icon-btn" onClick={() => setScreen("home")}><ArrowLeft size={20} color="var(--c1e3a5f)" /></button>
+            <button className="vf-icon-btn" onClick={() => (sentReturn ? leaveAddToSentences() : setScreen("home"))}><ArrowLeft size={20} color="var(--c1e3a5f)" /></button>
             <div className="vf-title" style={{ fontSize: 26 }}>{isInvest ? "Nové pojmy" : "Nová slovíčka"}</div>
             <div style={{ width: 20 }} />
           </div>
@@ -6268,6 +6312,7 @@ function VocabApp() {
             </div>
             <div className="vf-body">
               <div className="vf-progress">{sentIndex + 1} / {sentQueue.length}</div>
+              {sentAddedMsg && <div className="vf-sent-verdict ok" style={{ marginTop: 0, marginBottom: 10 }}><Check size={16} /> {sentAddedMsg}</div>}
               {sentUndo.length > 0 && (
                 <button className="vf-sent-link" style={{ margin: "-4px auto 10px", display: "flex" }} onClick={undoSentenceRating}>
                   <ArrowLeft size={14} /> Vrátit předchozí odpověď
@@ -6285,7 +6330,14 @@ function VocabApp() {
               ) : (
                 <div className="vf-sent-box">
                   <div className="vf-sent-label">Správně</div>
-                  <div className="vf-sent-en">{sent.en}</div>
+                  <div className="vf-sent-en">
+                    {sent.en.split(/\s+/).map((w, i) => (
+                      <span key={i}>
+                        <button className="vf-sent-word-btn" onClick={() => addWordFromSentence(w)}>{w}</button>{" "}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="vf-sent-muted" style={{ fontSize: 12 }}>Klepnutím na slovo ho přidáš do slovíček.</div>
                   <button className="vf-sent-link" onClick={() => speakEnglish(sent.en)}>
                     <Volume2 size={14} /> Poslechnout
                   </button>
